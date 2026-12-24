@@ -21,28 +21,28 @@ export function App() {
   const [deck, setDeck] = useState(false);
 
   const [me, setMe] = useState<Me | null>(null);
-  const [mat, setMat] = useState<{ blob: Blob; url: string } | null>(null), shown = useRef('');
+  const [mat, setMat] = useState(''), shown = useRef('');
 
   /* ---------- the playmat ---------- */
   const lay = useCallback((blob: Blob | null) => {
     if (shown.current) URL.revokeObjectURL(shown.current);
     shown.current = blob ? URL.createObjectURL(blob) : '';
-    setMat(blob && { blob, url: shown.current });
+    setMat(shown.current);
   }, []);
   const pickMat = async (r: Run, file: File | null) => { const blob = file && await shrink(file); lay(blob); await saveMat(r, blob); };
 
   const home = useCallback(async () => { const r = await load(); lay(await loadMat(r)); setRun(r); setScreen('home'); }, [lay]);
   useEffect(() => { void lastPlayer().then(p => { setMe(p); return home(); }); }, [home]);
   const player = async (p: Me | null) => { if (!p) forget(); await setPlayer(p); setMe(p); await home(); };
-  // The saved playmat goes the moment a climb ends. After a win it stays on screen in case you keep going up.
-  const put = useCallback((r: Run) => { setRun(r); void save(r); if (r.stage === 'over') void saveMat(r, null); }, []);
+  // The playmat goes the moment a climb ends.
+  const put = useCallback((r: Run) => { setRun(r); void save(r); if (r.stage === 'over') { lay(null); void saveMat(r, null); } }, [lay]);
 
   /* ---------- a floor ---------- */
   const sit = useCallback((r: Run, t: Table) => {
     const live = { r };
     t.onIdle = s => { live.r = { ...live.r, fight: s }; void save(live.r); };
     t.onOver = async g => {
-      const won = g.s.winner === ME, door = r.doors[r.door], met = won && goalDone(g, ME, door.goal);
+      const won = g.s.winner === ME, door = r.doors[r.door], met = won && !!door.goal && goalDone(g, ME, door.goal);
       t.stop();
       if (!won) {
         const tries = r.tries - 1;
@@ -50,6 +50,7 @@ export function App() {
         if (tries > 0) n.doors = makeDoors(n);
         setTable(null); put(n); return;
       }
+      if (r.floor >= TOP) { setTable(null); put({ ...r, won: true, fight: undefined, seats: undefined, stage: 'over', offers: [] }); return; }
       const n: Run = { ...r, won: true, goalMet: met, fight: undefined, seats: undefined, stage: 'reward', offers: [], rerolls: 1 + r.boons.filter(b => b === 'reroll').length };
       try { n.offers = await makeOffers(n, door, met); } catch (e) { setErr(why(e)); }
       setTable(null); put(n);
@@ -78,12 +79,11 @@ export function App() {
   const next = (r: Run) => {
     const up = { ...r, floor: r.floor + 1, stage: 'doors' as const, offers: [], boonOffer: [] };
     put({ ...up, doors: makeDoors(up) });
-    if (r.stage === 'over' && mat) void saveMat(up, mat.blob);
   };
   const settle = (r: Run) => {
-    // The last pick is in: a boss floor gives a perk, the top floor ends the climb.
-    if (r.floor === TOP) return put({ ...r, stage: 'over', offers: [] });
-    if (r.floor % 5 === 0 || r.floor % 5 === 2) return put({ ...r, stage: 'boon', offers: [], boonOffer: makeBoons(r) });
+    // The last pick is in. Every second floor also gives a perk.
+    if (r.floor >= TOP) return put({ ...r, stage: 'over', offers: [] });
+    if (r.floor % 2 === 0) return put({ ...r, stage: 'boon', offers: [], boonOffer: makeBoons(r) });
     next(r);
   };
 
@@ -91,15 +91,15 @@ export function App() {
   if (screen === 'home') return <Home run={run} go={resume} fresh={() => setScreen('setup')} me={me} player={player} />;
   if (screen === 'setup') return <Setup back={() => setScreen('home')} done={r => { lay(null); void saveMat(r, null); put(r); setScreen('run'); }} />;
   if (!run) return null;
-  if (table) return <Board t={table} door={run.doors[run.door]} floor={run.floor} onLeave={leave} mat={mat?.url} pickMat={f => pickMat(run, f)} />;
+  if (table) return <Board t={table} door={run.doors[run.door]} floor={run.floor} onLeave={leave} mat={mat} pickMat={f => pickMat(run, f)} />;
 
   return <main className="page">
     <nav><button className="link quiet" onClick={leave}>Upkeep</button><span>{run.stage === 'over' ? '' : `${run.tries} ${run.tries === 1 ? 'try' : 'tries'} left`}</span><button className="link" onClick={() => setDeck(true)}>Your deck</button></nav>
     {err && <p className="err" role="alert">{err} <button className="link" onClick={() => setErr('')}>Dismiss</button></p>}
-    {load_ !== null ? <Loading f={load_} text="Shuffling up" /> : run.stage === 'doors' ? <Doors run={run} open={k => enter(run, k)}><MatPick url={mat?.url} pick={f => pickMat(run, f)} /></Doors>
+    {load_ !== null ? <Loading f={load_} text="Shuffling up" /> : run.stage === 'doors' ? <Doors run={run} open={k => enter(run, k)}><MatPick url={mat} pick={f => pickMat(run, f)} /></Doors>
       : run.stage === 'reward' ? <Reward run={run} put={put} done={settle} fail={setErr} />
       : run.stage === 'boon' ? <Boon run={run} pick={b => next({ ...run, boons: b === 'try' ? run.boons : [...run.boons, b], tries: run.tries + (b === 'try' ? 1 : 0) })} />
-      : run.stage === 'over' ? <Over run={run} fresh={() => { lay(null); setRun(null); void save(null); setScreen('setup'); }} on={() => next(run)} />
+      : run.stage === 'over' ? <Over run={run} fresh={() => { lay(null); setRun(null); void save(null); setScreen('setup'); }} />
       : <Loading f={0} text="Shuffling up" />}
     {deck && <DeckView run={run} put={put} close={() => setDeck(false)} />}
   </main>;
@@ -120,7 +120,7 @@ function Home({ run, go, fresh, me, player }: { run: Run | null; go: () => void;
       : <SignIn close={() => setSheet(false)} done={p => { setSheet(false); void player(p); }} />)}
     <div className="pitch">
       <h1>Upkeep</h1>
-      <p>Take one Commander deck up ten floors. Beat whoever’s waiting, then make it better.</p>
+      <p>Take one Commander deck up five floors. Beat whoever’s waiting, then make it better.</p>
       <div className="go">
         {on && <button className="btn main" onClick={go}>Continue on floor {run.floor}</button>}
         <button className={`btn${on ? '' : ' main'}`} onClick={fresh}>{on ? 'Start over' : 'Start climbing'}</button>
@@ -194,10 +194,10 @@ function Doors({ run, open, children }: { run: Run; open: (k: number) => void; c
     <Tower floor={Math.min(run.floor, TOP)} top={TOP} />
     <div>
       <h1>Floor {run.floor}</h1>
-      <p className="soft">{run.doors.length === 1 ? 'Only one way up from here.' : boss ? 'A harder floor. The rewards are better too.' : 'Two tables. Pick one.'}</p>
+      <p className="soft">{boss ? 'The last one. Win here and the climb is yours.' : 'Two tables. Pick one.'}</p>
       <div className="doors">{run.doors.map((d, k) => <button key={k} className="door" onClick={() => open(k)}>
         <div className="folk">{d.foes.map(f => { const S = STRATEGY(f.brain); return <div key={f.name}><h2>{f.name}</h2><p className="kind"><Dots cs={f.colors} />{S.name}</p><p>{S.plan}</p></div>; })}</div>
-        <dl><dt>Table</dt><dd>{TWISTS[d.twist].text}</dd><dt>Bonus</dt><dd>{goalText(d.goal)}</dd><dt>Reward</dt><dd>{d.picks} cards{d.boss ? ', one rare' : ''}. One more rare for the bonus</dd></dl>
+        <dl><dt>Table</dt><dd>{TWISTS[d.twist].text}</dd>{d.goal && <><dt>Bonus</dt><dd>{goalText(d.goal)}</dd><dt>Reward</dt><dd>{d.picks} cards. One more rare for the bonus</dd></>}</dl>
       </button>)}</div>
       {children}
     </div>
@@ -227,11 +227,11 @@ function Boon({ run, pick }: { run: Run; pick: (b: string) => void }) {
     <div className="boons">{run.boonOffer.map(b => <button key={b} onClick={() => pick(b)}><h2>{BOONS[b].name}</h2><p>{BOONS[b].text}</p></button>)}</div></div>;
 }
 
-function Over({ run, fresh, on }: { run: Run; fresh: () => void; on: () => void }) {
+function Over({ run, fresh }: { run: Run; fresh: () => void }) {
   return <div className="floor"><Tower floor={run.won ? TOP + 1 : Math.min(run.floor, TOP)} top={TOP} /><div>
     <h1>{run.won ? 'You made it to the top' : `The climb ends on floor ${run.floor}`}</h1>
     <p className="soft">{run.commander.name} led the whole way. You picked up {run.taken} {run.taken === 1 ? 'card' : 'cards'}{run.boons.length ? ` and ${run.boons.length} ${run.boons.length === 1 ? 'perk' : 'perks'}` : ''}.</p>
-    <div className="go"><button className="btn main" onClick={fresh}>New climb</button>{run.won && <button className="btn" onClick={on}>Keep going up</button>}</div>
+    <div className="go"><button className="btn main" onClick={fresh}>New climb</button></div>
   </div></div>;
 }
 

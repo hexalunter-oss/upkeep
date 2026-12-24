@@ -183,7 +183,7 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
   const foes = g.s.players.filter(x => x.id !== ME), shown = foes.some(f => f.id === near && !f.lost) ? near : g.opps(ME)[0]?.id ?? 1;
   const last = g.s.log[g.s.log.length - 1];
   const f = t.focus && g.s.inst[t.focus.id] ? t.focus : null;
-  const goal = GOALS[door.goal.id], done = goalDone(g, ME, door.goal);
+  const want = door.goal, goal = want && GOALS[want.id], done = !!want && goalDone(g, ME, want);
   const pool = Object.entries(me.mana).filter(([, n]) => n > 0);
 
   return (
@@ -207,7 +207,7 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
       <section className="strip">
         <button className="link quiet" onClick={() => setPanel('options')}>Floor {floor}</button>
         <p className={hint ? 'ask' : ''} aria-live="polite" onClick={() => !hint && setPanel('log')}>{hint || (last ? last.text : `Playing first: ${g.P(g.s.active).name}`)}</p>
-        <button className={`link quiet goal${done && !goal.atEnd ? ' met' : ''}`} onClick={() => setPanel('options')}>{goalText(door.goal)}{!goal.atEnd && !done ? <small> {Math.min(goal.at(g, ME), door.goal.n)}/{door.goal.n}</small> : null}</button>
+        {want && goal ? <button className={`link quiet goal${done && !goal.atEnd ? ' met' : ''}`} onClick={() => setPanel('options')}>{goalText(want)}{!goal.atEnd && !done ? <small> {Math.min(goal.at(g, ME), want.n)}/{want.n}</small> : null}</button> : <span className="soft goal">Last floor</span>}
       </section>
 
       <section className={`seat mine${t.myTurn ? ' active' : ''}`} data-zone="mine"><div className="field">{rows(ME)}</div></section>
@@ -342,7 +342,7 @@ function Options({ door, floor, met, onLeave, onLog, close, mat, pickMat }: MatP
   const [, re] = useState(0), set = (p: Parameters<typeof setPrefs>[0]) => { setPrefs(p); re(x => x + 1); };
   const Seg = <T extends string>({ v, opts, on }: { v: T; opts: [T, string][]; on: (x: T) => void }) => <div className="seg">{opts.map(([k, l]) => <button key={k} aria-pressed={v === k} onClick={() => on(k)}>{l}</button>)}</div>;
   return <Sheet title={`Floor ${floor}`} sub={door.foes.map(f => f.name).join(', ')} onClose={close} foot={<><button className="btn" onClick={onLog}>What happened</button><button className="link" onClick={onLeave}>Save and leave</button></>}>
-    <dl className="facts"><dt>This table</dt><dd>{TWISTS[door.twist].name}. {TWISTS[door.twist].text}</dd><dt>Bonus</dt><dd>{goalText(door.goal)}, for an extra rare pick{met && !GOALS[door.goal.id].atEnd ? '. Done' : ''}</dd></dl>
+    <dl className="facts"><dt>This table</dt><dd>{TWISTS[door.twist].name}. {TWISTS[door.twist].text}</dd>{door.goal && <><dt>Bonus</dt><dd>{goalText(door.goal)}, for an extra rare pick{met && !GOALS[door.goal.id].atEnd ? '. Done' : ''}</dd></>}</dl>
     <div className="set"><span>Opponents’ pace</span><Seg v={PREFS.pace} opts={[['calm', 'Calm'], ['normal', 'Normal'], ['quick', 'Quick']]} on={pace => set({ pace })} /></div>
     <div className="set"><span>Pause so I can respond</span><Seg v={PREFS.stops} opts={[['smart', 'When it matters'], ['always', 'Always'], ['never', 'Never']]} on={stops => set({ stops })} /></div>
     <div className="set"><span>“You may” effects</span><Seg v={PREFS.autoMay ? 'a' : 'b'} opts={[['a', 'Do the sensible thing'], ['b', 'Ask me']]} on={v => set({ autoMay: v === 'a' })} /></div>

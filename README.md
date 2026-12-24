@@ -1,6 +1,6 @@
 # Upkeep
 
-A minimal Commander tower climb. Pick your colors and a commander, beat whoever is waiting on each floor, and swap better cards into your deck on the way up. Computer opponents play on their own, each with a strategy.
+A minimal Commander tower climb: five floors, one opponent at a time. Pick your colors and a commander, beat whoever is waiting on each floor, and swap better cards into your deck on the way up. Computer opponents play on their own, each with a strategy.
 
 ## Run it
 
@@ -44,7 +44,7 @@ The game keeps the name, photo and account number Google sends, only in the brow
 
 Opponents, and by default you, only get cards the reader fully understands. Anything else can still be allowed in when you start a climb; the part the game can't run is shown so you can do it by hand.
 
-**Easy things to change:** strategy weights in `strategy.ts`; opponent life, skill and rarity by floor in `openDoor`; table conditions, bonuses and perks at the top of `run.ts`.
+**Easy things to change:** strategy weights in `strategy.ts`; the number of floors (`TOP`) at the top of `run.ts`; opponent life, skill and rarity by floor in `openDoor`; table conditions, bonuses and perks at the top of `run.ts`.
 
 ## Not supported yet
 

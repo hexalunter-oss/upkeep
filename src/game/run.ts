@@ -7,10 +7,12 @@ import { basics, commanders, pool } from './api';
 import type { Me } from './google';
 import { kv } from './store';
 
-export const TOP = 10;
+/** Floors in the tower. Every floor is you against one opponent. */
+export const TOP = 5;
 
 export interface Foe { name: string; colors: Color[]; brain: string }
-export interface Door { foes: Foe[]; twist: string; goal: Goal; picks: number; boss: boolean; hard: boolean }
+/** The last floor has no goal or picks: beating it ends the climb. */
+export interface Door { foes: Foe[]; twist: string; goal?: Goal; picks: number; boss: boolean; hard: boolean }
 export interface Goal { id: string; n: number }
 export interface Offer { cards: CardDef[]; rare: boolean }
 export interface Run {
@@ -128,22 +130,17 @@ function makeGoal(run: Run, r: Rng): Goal {
 }
 
 export function makeDoors(run: Run): Door[] {
-  const r = rngAt(run, 1), F = run.floor, boss = F % 5 === 0;
+  const r = rngAt(run, 1), F = run.floor, boss = F >= TOP;
   const names = some(r, NAMES, 8);
   const foe = (not: string[] = []): Foe => {
-    // Early floors keep to strategies that are easy to read.
-    const opts = Object.keys(STRATEGIES).filter(k => !not.includes(k) && (F > 2 || !['control', 'tempo'].includes(k)));
+    // The first floor keeps to strategies that are easy to read.
+    const opts = Object.keys(STRATEGIES).filter(k => !not.includes(k) && (F > 1 || !['control', 'tempo'].includes(k)));
     const brain = pick(r, opts);
     return { name: names.pop()!, brain, colors: sortColors([...pick(r, HOME[brain])]) };
   };
-  const door = (hard: boolean, not: string[]): Door => {
-    const n = boss ? (F % 10 === 0 ? 3 : hard ? 2 : 1) : hard && F >= 3 ? 2 : 1;
-    const foes: Foe[] = [];
-    while (foes.length < n) foes.push(foe([...not, ...foes.map(f => f.brain)]));
-    return { foes, hard, boss, twist: hard && n === 1 ? pick(r, UPHILL) : F === 1 ? 'none' : pick(r, EVEN), goal: makeGoal(run, r), picks: 2 + (hard ? 1 : 0) + (boss ? 1 : 0) };
-  };
+  if (boss) return [{ foes: [foe()], hard: false, boss, twist: pick(r, EVEN), picks: 0 }];
+  const door = (hard: boolean, not: string[]): Door => ({ foes: [foe(not)], hard, boss, twist: hard ? pick(r, UPHILL) : F === 1 ? 'none' : pick(r, EVEN), goal: makeGoal(run, r), picks: hard ? 4 : 3 });
   const a = door(false, []);
-  if (boss && F % 10 === 0) return [a];
   return [a, door(true, a.foes.map(f => f.brain))];
 }
 
@@ -153,18 +150,19 @@ export async function warm(run: Run) { try { for (const d of run.doors) for (con
 export async function openDoor(run: Run, k: number, onProgress?: (f: number) => void): Promise<Seat[]> {
   const door = run.doors[k], F = run.floor, fmt = formatOf(run), basic = await basics(), r = rngAt(run, 20 + k);
   const seats: Seat[] = [{ name: 'You', human: true, brain: lean(run.commander).id, skill: 1, life: fmt.life, boons: run.boons, deck: { commander: run.commander, cards: tidy(run, basic) } }];
-  const crowd = door.foes.length > 1;
+  // How far up the tower this is, from 0 to 1. The harder door plays about half a floor higher.
+  const up = Math.min(1, (F - 1) / (TOP - 1)), push = up + (door.hard ? 0.15 : 0);
   for (const [n, f] of door.foes.entries()) {
     const [cmds, cards] = await Promise.all([commanders(f.colors), pool(f.colors, { onProgress: p => onProgress?.((n + p) / door.foes.length) })]);
     const S = STRATEGIES[f.brain];
-    const tier = F <= 2 ? ['common'] : F <= 5 ? ['common', 'uncommon'] : F <= 8 ? ['common', 'uncommon', 'rare'] : ['common', 'uncommon', 'rare', 'mythic'];
-    const okay = cards.filter(d => ready(d) && (tier.includes(d.rarity) || r() < 0.06 * F));
+    const tier = ['common', 'uncommon', 'rare', 'mythic'].slice(0, F === 1 ? 1 : F <= 3 ? 2 : F < TOP ? 3 : 4);
+    const okay = cards.filter(d => ready(d) && (tier.includes(d.rarity) || r() < 0.12 * F));
     const mine = okay.filter(d => !isLand(d)).length >= fmt.size * 0.6 ? okay : cards.filter(ready);
     // Computer players only get cards the engine runs completely, so nothing they do needs your help.
     const lead = cmds.filter(ready).map(d => ({ d, v: fit(d, S) + r() * 5 })).sort((a, b) => b.v - a.v)[0]?.d ?? cmds[0];
     if (!lead) throw new Error(`No commander found for ${f.name}. Try the other door.`);
-    const life = Math.round(fmt.life * Math.min(1.4, 0.45 + 0.085 * (F - 1) + (door.boss && !crowd ? 0.15 : 0)) * (crowd ? 0.85 : 1));
-    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.08 + F * 0.1 + (door.boss ? 0.12 : 0)), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(1, 11 - F * 1.15)) });
+    const life = Math.round(fmt.life * (0.42 + 0.75 * push + (door.boss ? 0.25 : 0)));
+    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.15 + 0.8 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(1, 10 - 9 * push)) });
   }
   return seats;
 }
@@ -187,7 +185,7 @@ export function weakest(run: Run, deck = run.deck, land = false): number {
 
 export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 0): Promise<Offer[]> {
   const cards = await pool(run.colors, { deep: true }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
-  const used = new Set<string>(), F = run.floor;
+  const used = new Set<string>(), F = run.floor * 2;
   const base = cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d)));
   const bar = run.deck.filter(d => !isLand(d)).map(d => rate(d, run.commander)).sort((a, b) => a - b);
   const mid = bar[Math.floor(bar.length * 0.5)] ?? 0;
@@ -203,10 +201,10 @@ export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 
     while (out.length < 3 && scored.some(d => !out.includes(d))) grab(() => true);
     return { cards: out, rare };
   };
-  const list = Array.from({ length: door.picks }, (_, k) => offer(door.boss && k === 0, k));
+  const list = Array.from({ length: door.picks }, (_, k) => offer(false, k));
   if (goalMet) list.push(offer(true, 0));
   // Multicolor decks get a shot at better lands on some floors.
-  if (run.colors.length > 1 && F % 2 === 0) {
+  if (run.colors.length > 1 && run.floor % 2 === 0) {
     const lands = cards.filter(d => isLand(d) && ready(d) && !own.has(d.name)).map(d => ({ d, v: landValue(d, run.colors) + r() * 1.5 })).filter(x => x.v > 1.5).sort((a, b) => b.v - a.v).slice(0, 3).map(x => x.d);
     if (lands.length === 3) list.splice(1, 0, { cards: lands, rare: false });
   }
@@ -256,6 +254,15 @@ export async function setPlayer(me: Me | null) {
   if (mat) { await kv.set(at('mat'), mat); await kv.del('mat'); }
 }
 
+/** Climbs saved when the tower was taller, or had tables of three and four, carry on in this one. */
+function shorten(run: Run): Run {
+  if (run.stage === 'over' || (run.floor <= TOP && !run.doors.some(d => d.foes.length > 1) && !(run.floor === TOP && run.stage === 'boon'))) return run;
+  run.floor = Math.min(run.floor, TOP);
+  if (run.stage === 'boon' && run.floor === TOP) return { ...run, stage: 'over', won: true };
+  if (run.stage === 'doors' || run.stage === 'fight') return { ...run, stage: 'doors', doors: makeDoors(run), door: 0, seats: undefined, fight: undefined };
+  return run;
+}
+
 export async function load(): Promise<Run | null> {
   const run = await kv.get<Run>(at('run'));
   if (!run || run.v !== 1) return null;
@@ -265,7 +272,7 @@ export async function load(): Promise<Run | null> {
     run.offers = run.offers.map(o => ({ ...o, cards: f(o.cards) }));
     run.seats?.forEach(s => { s.deck = { commander: renew(s.deck.commander), cards: f(s.deck.cards) } as Deck; });
     if (run.fight) for (const k of Object.keys(run.fight.defs)) { const o = run.fight.defs[k]; const n = renew(o); n.left = o.left.length ? n.left : []; run.fight.defs[k] = n; }
-    return run;
+    return shorten(run);
   } catch { return null; }
 }
 export { quality };

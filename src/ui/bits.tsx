@@ -63,10 +63,10 @@ export function MatPick({ url, pick }: { url?: string; pick: (f: File | null) =>
   </div>;
 }
 
-/** Ten thin floors; the one you're on is filled. The only ornament in the app. */
+/** One bar per floor; the one you're on is filled. The only ornament in the app. */
 export function Tower({ floor, top, big }: { floor: number; top: number; big?: boolean }) {
   return <ol className={`tower${big ? ' big' : ''}`} aria-label={floor ? `Floor ${floor} of ${top}` : 'The tower'}>
-    {Array.from({ length: top }, (_, i) => top - i).map(n => <li key={n} data-s={n < floor ? 'done' : n === floor ? 'here' : 'next'} data-boss={n % 5 === 0 || undefined} />)}
+    {Array.from({ length: top }, (_, i) => top - i).map(n => <li key={n} data-s={n < floor ? 'done' : n === floor ? 'here' : 'next'} data-boss={n === top || undefined} />)}
   </ol>;
 }
 

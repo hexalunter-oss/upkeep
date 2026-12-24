@@ -15,7 +15,7 @@ describe('Google’s reply', () => {
 
 describe('climbs and playmats', () => {
   let r: typeof import('../src/game/run');
-  const climb = (seed: number, stage = 'doors') => ({ v: 1, seed, stage, floor: 1, commander: { name: 'Cap', type: 'Legendary Creature', text: '', mana: '', colors: [], ci: [] }, deck: [], side: [], offers: [] }) as unknown as Run;
+  const climb = (seed: number, stage = 'doors') => ({ v: 1, seed, stage, floor: 1, commander: { name: 'Cap', type: 'Legendary Creature', text: '', mana: '', colors: [], ci: [] }, deck: [], side: [], offers: [], doors: [] }) as unknown as Run;
   const mat = new Blob(['picture']), ann = { id: 'a', name: 'Ann', picture: '' }, bo = { id: 'b', name: 'Bo', picture: '' };
   beforeEach(async () => { vi.resetModules(); r = await import('../src/game/run'); });
 
