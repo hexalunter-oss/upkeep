@@ -69,6 +69,12 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; m
 .door dl { border-top: 1px solid var(--line); padding-top: 14px; font-size: 14px; }
 .boons { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; width: min(820px, 100%); margin-top: 12px; } .boons button { background: var(--panel); border-radius: 20px; padding: 22px; text-align: left; transition: background .2s; } .boons p { color: var(--soft); margin-top: 6px; }
 
+/* who's playing, and the playmat */
+.home { position: relative; } .me { position: absolute; top: max(18px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 9px; min-height: 40px; font-weight: 560; } .me.link { font-weight: 400; }
+.photo { width: 30px; height: 30px; border-radius: 50%; background: var(--fill); display: grid; place-items: center; font-style: normal; font-size: 14px; font-weight: 600; object-fit: cover; }
+.google { min-height: 44px; display: grid; justify-content: center; margin: 6px 0 4px; color-scheme: light; } .google ~ p { text-align: center; } .bad { color: var(--bad); }
+.matpick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; } .matpick img { width: 74px; height: 44px; border-radius: 8px; object-fit: cover; } .matpick small { flex-basis: 100%; color: var(--soft); font-size: 13.5px; } .matpick small.bad { color: var(--bad); } .doors + .matpick { margin-top: 18px; }
+
 /* card faces */
 .face { display: block; width: 100%; aspect-ratio: 488 / 680; border-radius: 4.75% / 3.4%; background: var(--fill); object-fit: cover; user-select: none; -webkit-user-drag: none; }
 .tile { container-type: inline-size; position: relative; overflow: hidden; padding: 7%; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); text-align: left; line-height: 1.25; white-space: normal; }
@@ -116,6 +122,13 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; m
 @media (hover: hover) { .hand .card:hover { z-index: 3; } .hand .card:hover .inner { transform: translateY(-12px); } }
 .acts { display: grid; gap: 4px; justify-items: end; align-content: end; min-height: 96px; } .acts .btn { width: 100%; text-align: center; min-height: 50px; border-radius: 25px; font-size: 16px; } .acts > div { display: flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; min-height: 32px; } .wait { color: var(--soft); min-height: 50px; display: grid; place-items: center end; }
 
+/* Your half of the table, when there's a playmat. Writing sits on frosted panels so any picture stays readable. */
+.table { position: relative; isolation: isolate; }
+.mat { position: absolute; inset: 0 calc(-1 * env(safe-area-inset-right)) calc(-1 * env(safe-area-inset-bottom)) calc(-1 * env(safe-area-inset-left)); grid-area: 3 / 1 / 5 / 2; z-index: -1; background: var(--fill) center / cover no-repeat; animation: fade .3s; } .mat::after { content: ""; position: absolute; inset: 0; background: light-dark(#0000, #0005); }
+[data-mat] :is(.self, .acts), [data-mat] .hand .cmd small { background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(22px) saturate(1.5); border-radius: 18px; }
+[data-mat] :is(.self, .acts) { padding: 9px 12px; --soft: light-dark(#4b4b52, #bcbcc4); } [data-mat] .self .who { margin-left: 0; padding: 2px 0; } [data-mat] .hand .cmd small { color: var(--ink); inset: auto auto calc(100% + 4px) 50%; translate: -50% 0; padding: 2px 9px; border-radius: 10px; } [data-mat] .wait { place-items: center; }
+[data-mat] .mine :is(.tapped, .sick) .inner { opacity: 1; filter: brightness(.8); } [data-mat] .mine .attacking .inner { filter: none; }
+
 /* floating pieces */
 .focus { position: fixed; right: 26px; top: 50%; translate: 0 -56%; width: clamp(150px, 25dvh, 236px); pointer-events: none; animation: in .25s var(--ease); z-index: 8; } .focus p { text-align: center; margin-top: 8px; font-size: 14px; font-weight: 560; background: var(--panel); border-radius: 12px; padding: 6px 10px; }
 .peekcard { position: fixed; right: 18px; top: 58px; width: min(290px, 40vw, 48dvh); z-index: 20; pointer-events: none; animation: in .16s var(--ease); filter: drop-shadow(0 10px 28px #0005); } .peekcard.left { right: auto; left: 18px; } .peekcard p { background: var(--panel); border-radius: 12px; margin-top: 8px; padding: 10px 12px; font-size: 13.5px; }
@@ -123,7 +136,7 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; m
 .toast { position: fixed; left: 50%; bottom: calc(18.5dvh + 74px); translate: -50% 0; background: var(--ink); color: var(--bg); padding: 11px 18px; border-radius: 20px; display: flex; gap: 14px; align-items: center; max-width: min(560px, 92vw); z-index: 25; animation: in .2s var(--ease); font-size: 14.5px; } .toast .link { color: inherit; text-decoration: underline; text-underline-offset: 3px; min-height: 24px; }
 .veil { position: fixed; inset: 0; background: light-dark(#f3f3f1b0, #111112b0); display: grid; place-items: center; z-index: 40; padding: 16px; animation: fade .18s; touch-action: auto; }
 .sheet { background: var(--panel); border-radius: 24px; padding: 22px 24px; width: min(480px, 100%); max-height: min(86dvh, 860px); display: flex; flex-direction: column; box-shadow: 0 24px 70px #0003; animation: in .22s var(--ease); } .sheet.wide { width: min(980px, 100%); }
-.sheet header { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; } .sheet header p { color: var(--soft); margin-top: 4px; } .sheet .body { overflow: auto; margin: 16px -24px 0; padding: 4px 24px; overscroll-behavior: contain; } .sheet footer { display: flex; gap: 12px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
+.sheet header { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; } .sheet header p { color: var(--soft); margin-top: 4px; } .sheet header > .link { flex: none; } .sheet .body { overflow: auto; margin: 16px -24px 0; padding: 4px 24px; overscroll-behavior: contain; } .sheet footer { display: flex; gap: 12px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
 .btn.peek { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 40; background: var(--ink); color: var(--bg); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(92px, 15vw, 138px), 1fr)); gap: 12px; } .pickable { position: relative; border-radius: 8px; } .pickable.chosen .face { outline: 3px solid var(--hot); outline-offset: 2px; } .benched .face { opacity: .6; } .count { position: absolute; right: 6px; top: 6px; background: var(--ink); color: var(--bg); min-width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; font-size: 13px; font-weight: 600; }
 .choices { display: grid; gap: 8px; } .choices button { background: var(--fill); border-radius: 14px; padding: 14px 16px; } .choices .chosen { box-shadow: inset 0 0 0 2px var(--hot); }
@@ -149,6 +162,7 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; m
   .strip { grid-template-columns: auto minmax(0, 1fr); padding: 0 12px; } .strip .goal { display: none; } .strip p { white-space: normal; line-height: 1.25; padding: 5px 0; text-align: right; }
   .deck { grid-template: "a c" auto "b b" auto / minmax(0, 1fr) auto; padding: 6px 10px 8px; gap: 4px; } .self { grid-area: a; grid-template-columns: auto 1fr; align-items: center; column-gap: 12px; } .self .life { font-size: 34px; } .piles { grid-column: 1 / -1; grid-template-columns: repeat(3, auto); gap: 12px; font-size: 12.5px; justify-content: start; } .hand { grid-area: b; --ch: clamp(92px, 16dvh, 150px); gap: 10px; min-height: calc(var(--ch) + 20px); } .acts { grid-area: c; min-height: 0; width: 164px; } .acts > div { flex-wrap: nowrap; gap: 12px; font-size: 14px; } .acts .btn, .wait { min-height: 44px; }
   .hand .cmd small { font-size: 11px; }
+  [data-mat] :is(.self, .acts) { padding: 8px 11px; } [data-mat] .piles { gap: 16px; } [data-mat] .piles button { display: grid; line-height: 1.2; }
   .focus { right: 50%; translate: 50% -60%; } .menuveil { background: light-dark(#f3f3f1b0, #111112b0); } .menu { inset: auto 0 0; max-width: none; border-radius: 24px 24px 0 0; padding: 18px 16px max(18px, env(safe-area-inset-bottom)); } .menu > .face { width: 36vw; } .items { flex: 1; max-height: 62dvh; }
   .sheet { align-self: end; padding: 20px 18px; } .sheet .body { margin-inline: -18px; padding-inline: 18px; } .veil { padding: 8px; }
   .toast { bottom: auto; top: 46%; width: max-content; }

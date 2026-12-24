@@ -18,6 +18,16 @@ The game is a static page with no server, so any static host works.
 - **GitHub Pages** (public repositories, or private ones on a paid GitHub plan): choose Settings → Pages → Source → GitHub Actions, then Actions → Publish → Run workflow. After that, every push to `main` publishes by itself.
 - **Anywhere else**: build command `npm run build`, output folder `dist`.
 
+## Sign in with Google (optional)
+
+Signing in keeps each person's climb separate in a shared browser. There's no server, so climbs don't move between devices, and it isn't a security barrier. The "Sign in" link stays hidden until a client ID is set.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/auth/clients), create an OAuth client of type **Web application**.
+2. Under **Authorized JavaScript origins**, add the address the game is served from, without a path: `https://hexalunter-oss.github.io`. For local work, also add `http://localhost` and `http://localhost:5173`. No redirect address is needed.
+3. Put the client ID in `CLIENT_ID` in `src/game/google.ts`. It's public by design. The client *secret* is not used: never add it here.
+
+The game keeps the name, photo and account number Google sends, only in the browser. It doesn't keep the email address.
+
 ## How it works
 
 | Part | Where |
@@ -28,6 +38,8 @@ The game is a static page with no server, so any static host works.
 | Opponents' decisions | `src/engine/ai.ts` |
 | The nine strategies | `src/engine/strategy.ts` |
 | Floors, conditions, bonuses, rewards, perks | `src/game/run.ts` |
+| Playmats: shrunk in the browser, never uploaded, deleted when the climb ends | `src/game/mat.ts`, `run.ts` |
+| Google sign-in | `src/game/google.ts` |
 | Interface | `src/ui/` |
 
 Opponents, and by default you, only get cards the reader fully understands. Anything else can still be allowed in when you start a climb; the part the game can't run is shown so you can do it by hand.

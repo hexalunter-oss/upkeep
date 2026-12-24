@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { FORMATS } from '../engine/setup';
 import type { CardDef, Color } from '../engine/types';
 import { basics, commanders, rest } from '../game/api';
-import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lean, load, makeBoons, makeDoors, makeOffers, offerCommanders, openDoor, ready, save, startRun, take, TOP, TWISTS, warm, weakest, type Run } from '../game/run';
-import { Bar, COLOR_NAME, Dot, Dots, Face, Sheet, Tower } from './bits';
+import { canSignIn, forget, showButton, type Me } from '../game/google';
+import { shrink } from '../game/mat';
+import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, makeOffers, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, weakest, type Run } from '../game/run';
+import { Bar, COLOR_NAME, Dot, Dots, Face, MatPick, Sheet, Tower } from './bits';
 import { Board } from './Board';
 import { ME, Table } from './table';
 
@@ -18,8 +20,22 @@ export function App() {
   const [err, setErr] = useState('');
   const [deck, setDeck] = useState(false);
 
-  useEffect(() => { void load().then(r => { setRun(r); setScreen('home'); }); }, []);
-  const put = useCallback((r: Run) => { setRun(r); void save(r); }, []);
+  const [me, setMe] = useState<Me | null>(null);
+  const [mat, setMat] = useState<{ blob: Blob; url: string } | null>(null), shown = useRef('');
+
+  /* ---------- the playmat ---------- */
+  const lay = useCallback((blob: Blob | null) => {
+    if (shown.current) URL.revokeObjectURL(shown.current);
+    shown.current = blob ? URL.createObjectURL(blob) : '';
+    setMat(blob && { blob, url: shown.current });
+  }, []);
+  const pickMat = async (r: Run, file: File | null) => { const blob = file && await shrink(file); lay(blob); await saveMat(r, blob); };
+
+  const home = useCallback(async () => { const r = await load(); lay(await loadMat(r)); setRun(r); setScreen('home'); }, [lay]);
+  useEffect(() => { void lastPlayer().then(p => { setMe(p); return home(); }); }, [home]);
+  const player = async (p: Me | null) => { if (!p) forget(); await setPlayer(p); setMe(p); await home(); };
+  // The saved playmat goes the moment a climb ends. After a win it stays on screen in case you keep going up.
+  const put = useCallback((r: Run) => { setRun(r); void save(r); if (r.stage === 'over') void saveMat(r, null); }, []);
 
   /* ---------- a floor ---------- */
   const sit = useCallback((r: Run, t: Table) => {
@@ -56,12 +72,13 @@ export function App() {
     if (run?.stage !== 'fight' || !run.seats) return;
     if (run.fight) sit(run, new Table(run.seats, { seed: 1, twist: run.doors[run.door].twist, basics: {} }, run.fight)); else await enter(run, run.door);
   };
-  const leave = () => { table?.stop(); setTable(null); void load().then(r => { setRun(r); setScreen('home'); }); };
+  const leave = () => { table?.stop(); setTable(null); void home(); };
   useEffect(() => { if (screen === 'run' && run?.stage === 'doors') void warm(run); }, [screen, run?.stage, run?.floor]);
 
   const next = (r: Run) => {
     const up = { ...r, floor: r.floor + 1, stage: 'doors' as const, offers: [], boonOffer: [] };
     put({ ...up, doors: makeDoors(up) });
+    if (r.stage === 'over' && mat) void saveMat(up, mat.blob);
   };
   const settle = (r: Run) => {
     // The last pick is in: a boss floor gives a perk, the top floor ends the climb.
@@ -71,18 +88,18 @@ export function App() {
   };
 
   if (screen === 'boot') return null;
-  if (screen === 'home') return <Home run={run} go={resume} fresh={() => setScreen('setup')} />;
-  if (screen === 'setup') return <Setup back={() => setScreen('home')} done={r => { put(r); setScreen('run'); }} />;
+  if (screen === 'home') return <Home run={run} go={resume} fresh={() => setScreen('setup')} me={me} player={player} />;
+  if (screen === 'setup') return <Setup back={() => setScreen('home')} done={r => { lay(null); void saveMat(r, null); put(r); setScreen('run'); }} />;
   if (!run) return null;
-  if (table) return <Board t={table} door={run.doors[run.door]} floor={run.floor} onLeave={leave} />;
+  if (table) return <Board t={table} door={run.doors[run.door]} floor={run.floor} onLeave={leave} mat={mat?.url} pickMat={f => pickMat(run, f)} />;
 
   return <main className="page">
     <nav><button className="link quiet" onClick={leave}>Upkeep</button><span>{run.stage === 'over' ? '' : `${run.tries} ${run.tries === 1 ? 'try' : 'tries'} left`}</span><button className="link" onClick={() => setDeck(true)}>Your deck</button></nav>
     {err && <p className="err" role="alert">{err} <button className="link" onClick={() => setErr('')}>Dismiss</button></p>}
-    {load_ !== null ? <Loading f={load_} text="Shuffling up" /> : run.stage === 'doors' ? <Doors run={run} open={k => enter(run, k)} />
+    {load_ !== null ? <Loading f={load_} text="Shuffling up" /> : run.stage === 'doors' ? <Doors run={run} open={k => enter(run, k)}><MatPick url={mat?.url} pick={f => pickMat(run, f)} /></Doors>
       : run.stage === 'reward' ? <Reward run={run} put={put} done={settle} fail={setErr} />
       : run.stage === 'boon' ? <Boon run={run} pick={b => next({ ...run, boons: b === 'try' ? run.boons : [...run.boons, b], tries: run.tries + (b === 'try' ? 1 : 0) })} />
-      : run.stage === 'over' ? <Over run={run} fresh={() => { setRun(null); void save(null); setScreen('setup'); }} on={() => next(run)} />
+      : run.stage === 'over' ? <Over run={run} fresh={() => { lay(null); setRun(null); void save(null); setScreen('setup'); }} on={() => next(run)} />
       : <Loading f={0} text="Shuffling up" />}
     {deck && <DeckView run={run} put={put} close={() => setDeck(false)} />}
   </main>;
@@ -93,9 +110,14 @@ function Loading({ f, text }: { f: number; text: string }) {
   return <div className="center"><h1>{text}</h1><Bar f={f} /><p className="soft">{resting ? 'The card database asked for a short break. Carrying on by itself in about half a minute.' : 'The first time in a new color takes a few seconds. After that it’s kept on this device.'}</p></div>;
 }
 
-function Home({ run, go, fresh }: { run: Run | null; go: () => void; fresh: () => void }) {
+function Home({ run, go, fresh, me, player }: { run: Run | null; go: () => void; fresh: () => void; me: Me | null; player: (p: Me | null) => Promise<void> }) {
+  const [sheet, setSheet] = useState(false);
   const on = run && run.stage !== 'over';
   return <main className="home">
+    {me ? <button className="me" onClick={() => setSheet(true)}><Photo me={me} />{me.name}</button> : canSignIn() && <button className="me link quiet" onClick={() => setSheet(true)}>Sign in</button>}
+    {sheet && (me
+      ? <Sheet title={me.name} sub="Signed in with Google" onClose={() => setSheet(false)} foot={<button className="btn" onClick={() => { setSheet(false); void player(null); }}>Sign out</button>}><p className="soft">Your climb stays in this browser and comes back when you sign in here again.</p></Sheet>
+      : <SignIn close={() => setSheet(false)} done={p => { setSheet(false); void player(p); }} />)}
     <div className="pitch">
       <h1>Upkeep</h1>
       <p>Take one Commander deck up ten floors. Beat whoever’s waiting, then make it better.</p>
@@ -108,6 +130,25 @@ function Home({ run, go, fresh }: { run: Run | null; go: () => void; fresh: () =
     <Tower floor={on ? run.floor : 0} top={TOP} big />
     <footer>Upkeep is unofficial Fan Content permitted under the Fan Content Policy. Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data and images come from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>, which is not affiliated with this game.</footer>
   </main>;
+}
+
+function Photo({ me }: { me: Me }) {
+  const [bad, setBad] = useState(!me.picture);
+  return bad ? <i className="photo" aria-hidden>{me.name[0]?.toUpperCase()}</i> : <img className="photo" src={me.picture} alt="" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+}
+
+function SignIn({ close, done }: { close: () => void; done: (me: Me) => void }) {
+  const box = useRef<HTMLDivElement>(null), [err, setErr] = useState(''), [ready, setReady] = useState(false);
+  useEffect(() => {
+    let on = true;
+    showButton(box.current!, me => on && done(me), e => on && setErr(why(e))).then(() => on && setReady(true), e => on && setErr(why(e)));
+    return () => { on = false; };
+  }, []);
+  return <Sheet title="Sign in" sub="Keeps your climb separate from anyone else’s in this browser." onClose={close}>
+    <div className="google" ref={box} />
+    {err ? <p className="bad" role="alert">{err}</p> : !ready && <p className="soft">Getting Google’s button…</p>}
+    <p className="tips">Upkeep keeps your name and photo, only in this browser. Climbs don’t move between devices.</p>
+  </Sheet>;
 }
 
 function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
@@ -147,7 +188,7 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
   </main>;
 }
 
-function Doors({ run, open }: { run: Run; open: (k: number) => void }) {
+function Doors({ run, open, children }: { run: Run; open: (k: number) => void; children?: ReactNode }) {
   const boss = run.doors[0]?.boss;
   return <div className="floor">
     <Tower floor={Math.min(run.floor, TOP)} top={TOP} />
@@ -158,6 +199,7 @@ function Doors({ run, open }: { run: Run; open: (k: number) => void }) {
         <div className="folk">{d.foes.map(f => { const S = STRATEGY(f.brain); return <div key={f.name}><h2>{f.name}</h2><p className="kind"><Dots cs={f.colors} />{S.name}</p><p>{S.plan}</p></div>; })}</div>
         <dl><dt>Table</dt><dd>{TWISTS[d.twist].text}</dd><dt>Bonus</dt><dd>{goalText(d.goal)}</dd><dt>Reward</dt><dd>{d.picks} cards{d.boss ? ', one rare' : ''}. One more rare for the bonus</dd></dl>
       </button>)}</div>
+      {children}
     </div>
   </div>;
 }

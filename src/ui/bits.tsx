@@ -50,6 +50,19 @@ export function Sheet({ title, sub, children, foot, onClose, wide }: { title: Re
   );
 }
 
+/** Choose, change or take away the playmat. */
+export function MatPick({ url, pick }: { url?: string; pick: (f: File | null) => Promise<void> }) {
+  const file = useRef<HTMLInputElement>(null), [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const go = async (f: File | null) => { setBusy(true); setErr(''); try { await pick(f); } catch (e) { setErr(e instanceof Error ? e.message : 'That didn’t work.'); } setBusy(false); };
+  return <div className="matpick">
+    {url && <img src={url} alt="Your playmat" />}
+    <input ref={file} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void go(f); }} />
+    <button className="link" disabled={busy} onClick={() => file.current?.click()}>{busy ? 'One moment…' : url ? 'Change playmat' : 'Add a playmat'}</button>
+    {url && <button className="link quiet" disabled={busy} onClick={() => void go(null)}>Remove</button>}
+    <small className={err ? 'bad' : ''} role={err ? 'alert' : undefined}>{err || 'Any picture. It stays on this device and is deleted when the climb ends.'}</small>
+  </div>;
+}
+
 /** Ten thin floors; the one you're on is filled. The only ornament in the app. */
 export function Tower({ floor, top, big }: { floor: number; top: number; big?: boolean }) {
   return <ol className={`tower${big ? ' big' : ''}`} aria-label={floor ? `Floor ${floor} of ${top}` : 'The tower'}>

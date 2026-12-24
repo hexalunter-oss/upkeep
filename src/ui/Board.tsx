@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Act } from '../engine/game';
 import type { CardDef, Ref } from '../engine/types';
 import { goalDone, GOALS, goalText, TWISTS, type Door } from '../game/run';
-import { Dots, Face, Rules, Sheet, useFlip } from './bits';
+import { Dots, Face, MatPick, Rules, Sheet, useFlip } from './bits';
 import { ME, PREFS, setPrefs, useTable, type Table } from './table';
 
 type Menu = { id?: number; pid?: number; x: number; y: number };
 
-export function Board({ t, door, floor, onLeave }: { t: Table; door: Door; floor: number; onLeave: () => void }) {
+type MatProps = { mat?: string; pickMat: (f: File | null) => Promise<void> };
+
+export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; door: Door; floor: number; onLeave: () => void } & MatProps) {
   useTable(t);
   const root = useRef<HTMLDivElement>(null);
   useFlip(root, t.tick);
@@ -185,7 +187,8 @@ export function Board({ t, door, floor, onLeave }: { t: Table; door: Door; floor
   const pool = Object.entries(me.mana).filter(([, n]) => n > 0);
 
   return (
-    <div className="table" ref={root} onPointerDown={onDown} onPointerOver={onOver} onPointerLeave={() => setPeek(null)} data-asking={!!q || undefined} data-foes={foes.length}>
+    <div className="table" ref={root} onPointerDown={onDown} onPointerOver={onOver} onPointerLeave={() => setPeek(null)} data-asking={!!q || undefined} data-foes={foes.length} data-mat={mat ? '' : undefined}>
+      {mat && <div className="mat" style={{ backgroundImage: `url(${mat})` }} />}
       <section className="foes">
         {foes.map(o => (
           <div key={o.id} className={`seat foe${o.lost ? ' out' : ''}${g.s.active === o.id ? ' active' : ''}${shown === o.id ? ' near' : ''}`} data-pid={o.id}>
@@ -243,7 +246,7 @@ export function Board({ t, door, floor, onLeave }: { t: Table; door: Door; floor
       {pile && <Pile t={t} {...pile} close={() => setPile(null)} menu={openMenu} />}
       {panel === 'log' && <Sheet title="What happened" onClose={() => setPanel(null)}><ol className="log">{[...g.s.log].reverse().slice(0, 120).map((l, i) => <li key={i} data-me={l.by === ME || undefined}>{l.text}</li>)}</ol></Sheet>}
       {panel === 'token' && <TokenMaker t={t} close={() => setPanel(null)} />}
-      {panel === 'options' && <Options door={door} floor={floor} met={done} onLeave={onLeave} onLog={() => setPanel('log')} close={() => { setPanel(null); t.bump(); }} />}
+      {panel === 'options' && <Options door={door} floor={floor} met={done} mat={mat} pickMat={pickMat} onLeave={onLeave} onLog={() => setPanel('log')} close={() => { setPanel(null); t.bump(); }} />}
     </div>
   );
 }
@@ -335,7 +338,7 @@ function TokenMaker({ t, close }: { t: Table; close: () => void }) {
   </Sheet>;
 }
 
-function Options({ door, floor, met, onLeave, onLog, close }: { door: Door; floor: number; met: boolean; onLeave: () => void; onLog: () => void; close: () => void }) {
+function Options({ door, floor, met, onLeave, onLog, close, mat, pickMat }: MatProps & { door: Door; floor: number; met: boolean; onLeave: () => void; onLog: () => void; close: () => void }) {
   const [, re] = useState(0), set = (p: Parameters<typeof setPrefs>[0]) => { setPrefs(p); re(x => x + 1); };
   const Seg = <T extends string>({ v, opts, on }: { v: T; opts: [T, string][]; on: (x: T) => void }) => <div className="seg">{opts.map(([k, l]) => <button key={k} aria-pressed={v === k} onClick={() => on(k)}>{l}</button>)}</div>;
   return <Sheet title={`Floor ${floor}`} sub={door.foes.map(f => f.name).join(', ')} onClose={close} foot={<><button className="btn" onClick={onLog}>What happened</button><button className="link" onClick={onLeave}>Save and leave</button></>}>
@@ -343,6 +346,7 @@ function Options({ door, floor, met, onLeave, onLog, close }: { door: Door; floo
     <div className="set"><span>Opponents’ pace</span><Seg v={PREFS.pace} opts={[['calm', 'Calm'], ['normal', 'Normal'], ['quick', 'Quick']]} on={pace => set({ pace })} /></div>
     <div className="set"><span>Pause so I can respond</span><Seg v={PREFS.stops} opts={[['smart', 'When it matters'], ['always', 'Always'], ['never', 'Never']]} on={stops => set({ stops })} /></div>
     <div className="set"><span>“You may” effects</span><Seg v={PREFS.autoMay ? 'a' : 'b'} opts={[['a', 'Do the sensible thing'], ['b', 'Ask me']]} on={v => set({ autoMay: v === 'a' })} /></div>
+    <div className="set"><span>Playmat</span><MatPick url={mat} pick={pickMat} /></div>
     <p className="tips">Tap a card to play it, or drag it onto a target. Hold or right-click anything for every other option. Space presses the main button, Z undoes.</p>
   </Sheet>;
 }

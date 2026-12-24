@@ -4,6 +4,7 @@ import { basicsFor, buildDeck, FORMATS, landValue, rngFrom, synergy, type Deck, 
 import { fit, quality, STRATEGIES, type Strategy } from '../engine/strategy';
 import type { CardDef, Color, State } from '../engine/types';
 import { basics, commanders, pool } from './api';
+import type { Me } from './google';
 import { kv } from './store';
 
 export const TOP = 10;
@@ -225,9 +226,38 @@ export function take(run: Run, d: CardDef, out: number): Run {
 
 /** Rules text is read again on load, so saves benefit from a newer reader. */
 const renew = (d: CardDef): CardDef => makeDef({ ...d });
-export async function save(run: Run | null) { if (run) await kv.set('run', run); else await kv.del('run'); }
+/** Whose climb is being saved. Empty for a guest, so guests keep the climb they already had. */
+let who = '';
+const at = (k: string, id = who) => (id ? `${k}:${id}` : k);
+export async function save(run: Run | null) { if (run) await kv.set(at('run'), run); else await kv.del(at('run')); }
+
+/** A playmat belongs to one climb. It's kept only while that climb is going. */
+interface Mat { seed: number; blob: Blob }
+export async function saveMat(run: Run, blob: Blob | null) { if (blob) await kv.set(at('mat'), { seed: run.seed, blob } satisfies Mat); else await kv.del(at('mat')); }
+export async function loadMat(run: Run | null): Promise<Blob | null> {
+  const key = at('mat'), mat = await kv.get<Mat>(key);
+  if (!mat) return null;
+  if (run && run.stage !== 'over' && run.seed === mat.seed) return mat.blob;
+  await kv.del(key);
+  return null;
+}
+
+/** Who was playing last time. */
+export async function lastPlayer(): Promise<Me | null> { const me = (await kv.get<Me>('me')) ?? null; who = me?.id ?? ''; return me; }
+/** Switches climbs. Someone new to this browser takes the guest climb with them, so signing in partway loses nothing. */
+export async function setPlayer(me: Me | null) {
+  who = me?.id ?? '';
+  if (!me) return kv.del('me');
+  await kv.set('me', me);
+  const guest = await kv.get<Run>('run');
+  if (!guest || guest.stage === 'over' || await kv.get(at('run'))) return;
+  await kv.set(at('run'), guest); await kv.del('run');
+  const mat = await kv.get<Mat>('mat');
+  if (mat) { await kv.set(at('mat'), mat); await kv.del('mat'); }
+}
+
 export async function load(): Promise<Run | null> {
-  const run = await kv.get<Run>('run');
+  const run = await kv.get<Run>(at('run'));
   if (!run || run.v !== 1) return null;
   try {
     const f = (l: CardDef[]) => l.map(renew);
