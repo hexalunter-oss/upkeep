@@ -11,6 +11,13 @@ npm run dev
 
 `npm run build` writes a single self-contained `dist/index.html` you can open directly or host anywhere. `npm test` runs the engine tests.
 
+## Put it online
+
+The game is a static page with no server, so any static host works.
+
+- **GitHub Pages** (public repositories, or private ones on a paid GitHub plan): choose Settings → Pages → Source → GitHub Actions, then Actions → Publish → Run workflow. After that, every push to `main` publishes by itself.
+- **Anywhere else**: build command `npm run build`, output folder `dist`.
+
 ## How it works
 
 | Part | Where |
