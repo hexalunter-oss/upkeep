@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FORMATS } from '../engine/setup';
 import type { CardDef, Color } from '../engine/types';
-import { basics, commanders } from '../game/api';
+import { basics, commanders, rest } from '../game/api';
 import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lean, load, makeBoons, makeDoors, makeOffers, offerCommanders, openDoor, ready, save, startRun, take, TOP, TWISTS, warm, weakest, type Run } from '../game/run';
 import { Bar, COLOR_NAME, Dot, Dots, Face, Sheet, Tower } from './bits';
 import { Board } from './Board';
@@ -42,13 +42,14 @@ export function App() {
   }, [put]);
 
   const enter = async (r: Run, k: number) => {
+    let on = true;
     setErr(''); setLoad(0);
     try {
-      const seats = await openDoor(r, k, setLoad), basic = await basics(), n: Run = { ...r, door: k, seats, stage: 'fight', fight: undefined };
+      const seats = await openDoor(r, k, f => on && setLoad(f)), basic = await basics(), n: Run = { ...r, door: k, seats, stage: 'fight', fight: undefined };
       put(n);
       sit(n, new Table(seats, { seed: (r.seed ^ (r.floor * 7717) ^ (r.tries * 131) ^ k) >>> 0, twist: r.doors[k].twist, basics: basic }));
     } catch (e) { setErr(why(e)); }
-    setLoad(null);
+    on = false; setLoad(null);
   };
   const resume = async () => {
     setScreen('run');
@@ -87,7 +88,10 @@ export function App() {
   </main>;
 }
 
-const Loading = ({ f, text }: { f: number; text: string }) => <div className="center"><h1>{text}</h1><Bar f={f} /><p className="soft">The first time in a new color takes a few seconds. After that it’s kept on this device.</p></div>;
+function Loading({ f, text }: { f: number; text: string }) {
+  const resting = useSyncExternalStore(rest.watch, rest.on);
+  return <div className="center"><h1>{text}</h1><Bar f={f} /><p className="soft">{resting ? 'The card database asked for a short break. Carrying on by itself in about half a minute.' : 'The first time in a new color takes a few seconds. After that it’s kept on this device.'}</p></div>;
+}
 
 function Home({ run, go, fresh }: { run: Run | null; go: () => void; fresh: () => void }) {
   const on = run && run.stage !== 'over';
@@ -118,8 +122,9 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
     setBusy(null);
   };
   const start = async (commander: CardDef) => {
+    let on = true;
     setErr(''); setBusy({ text: 'Building your first deck', f: 0 });
-    try { done(await startRun({ colors: cs, format, byHand, commander, seed: seed.current, onProgress: f => setBusy({ text: 'Building your first deck', f }) })); } catch (e) { setErr(why(e)); setBusy(null); }
+    try { done(await startRun({ colors: cs, format, byHand, commander, seed: seed.current, onProgress: f => on && setBusy({ text: 'Building your first deck', f }) })); } catch (e) { on = false; setErr(why(e)); setBusy(null); }
   };
   if (busy) return <main className="page"><nav /><Loading f={busy.f} text={busy.text} /></main>;
   const F = FORMATS.find(f => f.id === format)!, hits = find.length > 1 ? all.filter(d => d.name.toLowerCase().includes(find.toLowerCase())).slice(0, 12) : list ?? [];

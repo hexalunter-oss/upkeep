@@ -224,7 +224,7 @@ export function Board({ t, door, floor, onLeave }: { t: Table; door: Door; floor
           <div className="fan">{me.hand.map(h => card(h, `lib-${ME}`))}{me.exile.filter(x => g.i(x).playUntil >= g.s.turn).map(x => card(x, `lib-${ME}`))}{me.gy.filter(x => g.def(x).ab.some(a => a.k === 'alt') && !g.whyNot(ME, x)).map(x => card(x, `gy-${ME}`))}</div>
         </div>
         <div className="acts">
-          {main ? <button className="btn main" onClick={main.go} disabled={t.busy && !p}>{main.label}</button> : <span className="wait">{g.s.over ? '' : `${g.P(g.s.active).human ? 'Resolving' : `${g.P(g.s.active).name}’s turn`}`}</span>}
+          {main ? <button className="btn main" onClick={main.go} disabled={t.busy && !p}>{main.label}</button> : <span className="wait">{g.s.over ? '' : q ? 'Your pick' : `${g.P(g.s.active).human ? 'Resolving' : `${g.P(g.s.active).name}’s turn`}`}</span>}
           <div>
             {alt && <button className="link" onClick={alt.go}>{alt.label}</button>}
             {off && <button className="link" onClick={off}>Cancel</button>}

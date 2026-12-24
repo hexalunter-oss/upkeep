@@ -5,28 +5,56 @@ import { kv } from './store';
 /**
  * Card data and images come live from Scryfall (https://scryfall.com/docs/api). Nothing is bundled.
  * Searches are limited to two a second, so requests queue, and results are kept for a week.
+ * Being told to slow down (429) means no requests for 30 seconds, then a gentler pace: see
+ * https://scryfall.com/docs/api/rate-limits. Another device on the same connection can cause it.
  */
 const ROOT = 'https://api.scryfall.com';
-const GAP = 550, WEEK = 7 * 864e5;
+const GAP = 550, BREAK = 31_000, BREAKS = 3, WEEK = 7 * 864e5;
 let chain: Promise<unknown> = Promise.resolve();
-let last = 0;
+let last = 0, gap = GAP, worked = false;
+/** Goes up when loading is given up on, which drops everything still queued. */
+let round = 0;
 
 export class ApiError extends Error {}
 
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
-function request(url: string): Promise<{ data: ApiCard[]; has_more?: boolean; next_page?: string }> {
-  const job = chain.then(async () => {
-    for (let n = 0; n < 4; n++) {
-      await pause(Math.max(0, last + GAP - Date.now()));
+
+let resting = false;
+const watchers = new Set<() => void>();
+/** Whether the card database has asked for a break, so the screen can say so. */
+export const rest = { on: () => resting, watch: (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; } };
+async function takeBreak() {
+  const set = (v: boolean) => { resting = v; watchers.forEach(f => f()); };
+  gap = Math.min(gap * 2, GAP * 4);
+  set(true);
+  // Uneven, so two devices that were stopped together don't start together.
+  await pause(BREAK + Math.random() * 9000);
+  set(false);
+}
+
+type Page = { data: ApiCard[]; has_more?: boolean; next_page?: string };
+function request(url: string): Promise<Page> {
+  const mine = round;
+  const job = chain.then(async (): Promise<Page> => {
+    for (let breaks = 0, slips = 0; ;) {
+      if (mine !== round) throw new ApiError('Loading stopped. Try again in a moment.');
+      await pause(Math.max(0, last + gap - Date.now()));
       last = Date.now();
-      let r: Response;
-      try { r = await fetch(url, { headers: { Accept: 'application/json;q=0.9,*/*;q=0.8' } }); } catch { if (n === 3) throw new ApiError('Couldn’t reach the card database. Check your connection and try again.'); await pause(800 * (n + 1)); continue; }
-      if (r.status === 404) return { data: [] };
-      if (r.status === 429 || r.status >= 500) { await pause(1500 * (n + 1)); continue; }
-      if (!r.ok) throw new ApiError(`The card database refused that search (${r.status}).`);
-      return r.json();
+      let status = 0;
+      try {
+        const r = await fetch(url, { headers: { Accept: 'application/json;q=0.9,*/*;q=0.8' } });
+        status = r.status;
+        if (status === 404) return { data: [] };
+        if (r.ok) { const page = await r.json() as Page; worked = true; return page; }
+      } catch { /* no connection, or the reply was cut off */ }
+      if (status >= 400 && status < 500 && status !== 429) { round++; throw new ApiError(`The card database refused that search (${status}).`); }
+      if (status !== 429 && ++slips < 3) { await pause(800 * slips); continue; }
+      // Browsers can hide a refusal's status, so going quiet partway through counts as one too.
+      const limited = status === 429 || (!status && worked && navigator.onLine);
+      if (limited && breaks++ < BREAKS) { slips = 0; await takeBreak(); continue; }
+      round++;
+      throw new ApiError(status ? 'The card database is busy. Wait a minute and try again.' : 'Couldn’t reach the card database. Check your connection and try again.');
     }
-    throw new ApiError('The card database is busy. Wait a moment and try again.');
   });
   chain = job.catch(() => {});
   return job;
