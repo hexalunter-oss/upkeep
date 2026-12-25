@@ -4,7 +4,7 @@ import type { CardDef, Color } from '../engine/types';
 import { basics, commanders, poolSize, rest } from '../game/api';
 import { canSignIn, forget, showButton, type Me } from '../game/google';
 import { shrink } from '../game/mat';
-import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, deal, redeal, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, weakest, type Run } from '../game/run';
+import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, cutFor, deal, hasRoom, kindOf, missedLeast, redeal, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, type Run } from '../game/run';
 import { Bar, COLOR_NAME, Dot, Dots, Face, MatPick, Sheet, Tower } from './bits';
 import { Board } from './Board';
 import { Preview } from './preview';
@@ -210,23 +210,58 @@ function Doors({ run, open, children }: { run: Run; open: (k: number) => void; c
   </div>;
 }
 
+/** What to call a card in a sentence. */
+const typeName = (d: CardDef) => (isLand(d) ? 'Land' : ['creature', 'enchantment', 'artifact', 'instant', 'sorcery'].filter(t => d.types.includes(t)).map((t, i) => (i ? t : t[0].toUpperCase() + t.slice(1))).slice(0, 1).join('') || 'Card');
+const KINDS = { creature: 'creature', other: 'noncreature card', land: 'land' };
+
+/** Two steps: choose a card, then see it beside the one it replaces and say yes. */
 function Reward({ run, put, done, fail }: { run: Run; put: (r: Run) => void; done: (r: Run) => void; fail: (s: string) => void }) {
-  const [out, setOut] = useState<number | null>(null), [swap, setSwap] = useState(false), [busy, setBusy] = useState(false);
-  const door = run.doors[run.door], offer = run.offers[0], total = useRef(run.offers.length), at = total.current - run.offers.length + 1;
-  useEffect(() => { if (!offer) void deal(run, door).then(r => { total.current = r.offers.length; put(r); }, e => fail(why(e))); }, []);
+  const [pick, setPick] = useState<CardDef | null>(null), [out, setOut] = useState<number | null>(null), [choosing, setChoosing] = useState(false), [busy, setBusy] = useState(false), [note, setNote] = useState('');
+  const door = run.doors[run.door], offer = run.offers[0], n = Math.max(run.dealt ?? 0, run.offers.length), at = n - run.offers.length + 1;
+  useEffect(() => { if (!offer) void deal(run, door).then(put, e => fail(why(e))); }, []);
+  useEffect(() => { scrollTo(0, 0); }, [pick, offer]);
   if (!offer) return <Loading f={0.5} text="Picking out some cards" />;
-  const lands = offer.cards.every(isLand), cut = out ?? weakest(run, run.deck, lands), gone = run.deck[cut];
-  const step = (r: Run) => { setOut(null); const n = { ...r, offers: r.offers.slice(1) }; if (n.offers.length) put(n); else done(n); };
-  const redo = async () => { setBusy(true); try { const r = await redeal(run, door); if (r) put(r); else fail('There’s nothing else like these to show, so that one’s free.'); } catch (e) { fail(why(e)); } setBusy(false); };
+  const next = (r: Run, said: string) => { setPick(null); setOut(null); setNote(said); const x = { ...r, offers: r.offers.slice(1) }; if (x.offers.length) put(x); else done(x); };
+  const redo = async () => { setBusy(true); setNote(''); try { const r = await redeal(run, door); if (r) put(r); else fail('There’s nothing else like these to show, so that one’s free.'); } catch (e) { fail(why(e)); } setBusy(false); };
+  const steps = <div className="pips" role="img" aria-label={`Reward ${at} of ${n}`}>{Array.from({ length: n }, (_, i) => <i key={i} data-s={i + 1 < at ? 'done' : i + 1 === at ? 'here' : 'next'} />)}</div>;
+
+  if (pick) {
+    const room = hasRoom(run), cut = room ? -1 : out ?? cutFor(run, pick), gone = run.deck[cut], size = formatOf(run).size, kind = kindOf(pick), same = gone ? run.deck.filter(d => d.name === gone.name).length : 0;
+    return <div className="center">
+      {steps}
+      <h1>{gone ? `Swap in ${pick.name}?` : `Add ${pick.name}?`}</h1>
+      <p className="soft">{gone ? `Your deck always has ${size} cards, so one comes out to make room.` : 'Your deck has room, so nothing has to come out.'}</p>
+      <div className="trade">
+        <figure><figcaption><b className="in">Goes in</b></figcaption><Face d={pick} eager /><small>{typeName(pick)}</small></figure>
+        {gone && <><span className="arrow" aria-hidden /><figure><figcaption><b className="gone">Comes out</b></figcaption><Face d={gone} eager /><small>{out !== null ? 'Your choice' : kindOf(gone) === kind ? `Your weakest ${KINDS[kind]}` : 'Your weakest card'}{same > 1 ? `, one of ${same}` : ''}</small><button className="link" onClick={() => setChoosing(true)}>Choose a different one</button></figure></>}
+      </div>
+      <div className="under"><button className="btn main" onClick={() => next(take(run, pick, cut), gone ? `${pick.name} is in. ${gone.supers.includes('basic') ? `One ${gone.name} came out.` : `${gone.name} is on your bench.`}` : `${pick.name} is in your deck.`)}>{gone ? 'Swap them' : 'Add it'}</button><button className="btn" onClick={() => { setPick(null); setOut(null); }}>Back to the three cards</button></div>
+      <p className="soft touch">Hold a card to see it larger.</p>
+      {choosing && <Leaving run={run} pick={pick} now={cut} choose={i => { setOut(i); setChoosing(false); }} close={() => setChoosing(false)} />}
+    </div>;
+  }
+  const lands = offer.cards.every(isLand);
   return <div className="center">
-    <h1>{lands ? 'Better land' : offer.rare ? 'Something rare' : 'Take a card'}</h1>
-    <p className="soft">{at === 1 ? `Floor ${run.floor} is yours. ${run.goalMet ? 'Bonus done, so there’s an extra rare pick. ' : ''}` : ''}{at < total.current ? `${total.current - at} more pick${total.current - at > 1 ? 's' : ''} after this.` : 'Last pick.'}</p>
-    <div className="trio">{offer.cards.map(d => <button key={d.id} className="offer" onClick={() => step(take(run, d, cut))}><Face d={d} eager />{d.left.length > 0 && <span><small>Partly by hand</small></span>}</button>)}</div>
+    {steps}
+    <h1>{lands ? 'Choose a land' : offer.rare ? 'Choose a rare card' : 'Choose a card'}</h1>
+    <p className="soft" role="status">{note || (at === 1 ? `You won floor ${run.floor}${run.goalMet ? ' and its bonus, so there’s an extra rare' : ''}. ` : '')}{!note && (n > 1 ? `Reward ${at} of ${n}. ` : '')}{!note && 'Tap one to see what it would replace.'}</p>
+    <div className="trio">{offer.cards.map(d => <button key={d.id} className="offer" onClick={() => { setNote(''); setPick(d); }}><Face d={d} eager /><span className="kindname">{typeName(d)}{d.left.length > 0 && <small>Partly by hand</small>}</span></button>)}</div>
     <p className="soft touch">Hold a card to see it larger.</p>
-    {gone && <p className="swap">Takes the place of <b>{gone.name}</b> <button className="link" onClick={() => setSwap(true)}>Change</button></p>}
-    <div className="under"><button className="btn" onClick={() => step(run)}>Skip</button><button className="btn" disabled={!run.rerolls || busy} onClick={redo}>Show three others{run.rerolls > 1 ? ` (${run.rerolls})` : ''}</button></div>
-    {swap && <Sheet wide title="What should it replace?" onClose={() => setSwap(false)}><div className="grid">{run.deck.map((d, i) => ({ d, i })).filter(x => isLand(x.d) === lands).sort((a, b) => a.d.cmc - b.d.cmc).map(({ d, i }) => <button key={i} className={`pickable${i === cut ? ' chosen' : ''}`} onClick={() => { setOut(i); setSwap(false); }}><Face d={d} /></button>)}</div></Sheet>}
+    <div className="under"><button className="btn" onClick={() => next(run, '')}>Skip these</button><button className="btn" disabled={!run.rerolls || busy} onClick={redo}>Show three others{run.rerolls > 1 ? ` (${run.rerolls})` : ''}</button></div>
   </div>;
+}
+
+/** Picking the card that leaves, the likeliest ones first. */
+function Leaving({ run, pick, now, choose, close }: { run: Run; pick: CardDef; now: number; choose: (i: number) => void; close: () => void }) {
+  const land = isLand(pick), first = missedLeast(run, kindOf(pick)), all = run.deck.map((_, i) => i).filter(i => isLand(run.deck[i]) === land);
+  const once = (l: number[]) => { const by = new Map<string, number[]>(); for (const i of l) by.set(run.deck[i].name, [...(by.get(run.deck[i].name) ?? []), i]); return [...by.values()]; };
+  const row = (l: number[]) => <div className="grid">{once(l).map(g => <button key={g[0]} className={`pickable${g.includes(now) ? ' chosen' : ''}`} onClick={() => choose(g[0])}><Face d={run.deck[g[0]]} />{g.length > 1 && <span className="count">{g.length}</span>}</button>)}</div>;
+  const sorted = (f: (d: CardDef) => boolean) => all.filter(i => f(run.deck[i])).sort((a, b) => run.deck[a].cmc - run.deck[b].cmc || run.deck[a].name.localeCompare(run.deck[b].name));
+  const groups: [string, number[]][] = land ? [['All your lands', sorted(() => true)]] : [['Creatures', sorted(d => kindOf(d) === 'creature')], ['Artifacts and enchantments', sorted(d => kindOf(d) === 'other' && !/instant|sorcery/.test(d.types.join()))], ['Instants and sorceries', sorted(d => /instant|sorcery/.test(d.types.join()))]];
+  return <Sheet wide title="Which card should come out?" sub="It moves to your bench. You can bring it back from Your deck between floors." onClose={close}>
+    <h3>Suggested</h3>{row(once(first).slice(0, 5).map(g => g[0]))}
+    {groups.map(([t, l]) => l.length > 0 && <section key={t}><h3>{t} <small>{l.length}</small></h3>{row(l)}</section>)}
+  </Sheet>;
 }
 
 function Boon({ run, pick }: { run: Run; pick: (b: string) => void }) {

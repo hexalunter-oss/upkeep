@@ -25,6 +25,8 @@ export interface Run {
   taken: number; startedAt: number;
   /** Every card offered so far this climb, oldest first, so none of them come round again. */
   seen?: string[];
+  /** How many rewards this floor started with, and the names of every card taken so far. */
+  dealt?: number; kept?: string[];
 }
 
 /* ---------- table conditions, goals, boons ---------- */
@@ -163,8 +165,8 @@ export async function openDoor(run: Run, k: number, onProgress?: (f: number) => 
     // Computer players only get cards the engine runs completely, so nothing they do needs your help.
     const lead = cmds.filter(ready).map(d => ({ d, v: fit(d, S) + r() * 5 })).sort((a, b) => b.v - a.v)[0]?.d ?? cmds[0];
     if (!lead) throw new Error(`No commander found for ${f.name}. Try the other door.`);
-    const life = Math.round(fmt.life * (0.32 + 0.6 * push + (door.boss ? 0.2 : 0)));
-    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.82 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push)) });
+    const life = Math.round(fmt.life * (0.32 + 0.53 * push + (door.boss ? 0.2 : 0)));
+    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.78 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push)) });
   }
   return seats;
 }
@@ -172,16 +174,23 @@ export async function openDoor(run: Run, k: number, onProgress?: (f: number) => 
 /** Makes the deck exactly the right size, whatever state the player left it in. */
 export function tidy(run: Run, basic: Record<string, CardDef>): CardDef[] {
   const size = formatOf(run).size - 1, deck = [...run.deck];
-  while (deck.length > size) { const k = weakest(run, deck); deck.splice(k, 1); }
+  while (deck.length > size) {
+    const n = (k: Kind) => deck.filter(d => kindOf(d) === k).length;
+    deck.splice(missedLeast(run, n('creature') >= n('other') ? 'creature' : 'other', deck)[0] ?? deck.length - 1, 1);
+  }
   if (deck.length < size) deck.push(...basicsFor(deck, run.colors, size - deck.length, basic));
   return deck;
 }
-/** Index of the card the deck would miss least. */
-export function weakest(run: Run, deck = run.deck, land = false): number {
-  let best = -1, low = Infinity;
-  deck.forEach((d, i) => { if (isLand(d) !== land) return; const v = land ? (d.supers.includes('basic') ? -5 : landValue(d, run.colors)) : rate(d, run.commander); if (v < low) { low = v; best = i; } });
-  return best;
+/** What a card is, for comparing like with like. Creatures have stats, so they'd always outscore everything else. */
+export type Kind = 'land' | 'creature' | 'other';
+export const kindOf = (d: CardDef): Kind => (isLand(d) ? 'land' : d.types.includes('creature') ? 'creature' : 'other');
+/** Cards of one kind, the ones the deck would miss least first. Cards you chose to add come last. */
+export function missedLeast(run: Run, kind: Kind, deck = run.deck): number[] {
+  const kept = new Set(run.kept ?? []), worth = (d: CardDef) => (kind === 'land' ? (d.supers.includes('basic') ? -5 : landValue(d, run.colors)) : rate(d, run.commander)) + (kept.has(d.name) ? 50 : 0);
+  return deck.map((d, i) => ({ i, d })).filter(x => kindOf(x.d) === kind).map(x => ({ i: x.i, v: worth(x.d) })).sort((a, b) => a.v - b.v).map(x => x.i);
 }
+/** The card to suggest taking out for a new one: the weakest of the same kind, so the deck keeps its shape. */
+export const cutFor = (run: Run, d: CardDef): number => missedLeast(run, kindOf(d))[0] ?? missedLeast(run, 'other')[0] ?? missedLeast(run, 'creature')[0] ?? -1;
 
 /* ---------- rewards ---------- */
 
@@ -196,7 +205,7 @@ const names = (l: Offer[]) => l.flatMap(o => o.cards.map(d => d.name));
 /** Lays out the rewards for a floor that was just won. */
 export async function deal(run: Run, door: Door): Promise<Run> {
   const offers = await makeOffers(run, door, run.goalMet);
-  return { ...run, offers, seen: [...(run.seen ?? []), ...names(offers)] };
+  return { ...run, offers, dealt: offers.length, seen: [...(run.seen ?? []), ...names(offers)] };
 }
 /** Swaps the three cards on show for three others of the same kind, or returns null when there aren't any. */
 export async function redeal(run: Run, door: Door): Promise<Run | null> {
@@ -209,18 +218,22 @@ export async function redeal(run: Run, door: Door): Promise<Run | null> {
 export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 0): Promise<Offer[]> {
   const cards = await pool(run.colors, { deep: true, byHand: run.byHand }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
   const used = new Set<string>(), F = run.floor * 2;
-  const seen = run.seen ?? [], base = fresh(cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d))), seen, 80);
+  const seen = run.seen ?? [], open = cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d)));
+  // Checked type by type, so the scarcer ones don't come round early.
+  const type = (d: CardDef) => ['creature', 'artifact', 'enchantment'].find(t => d.types.includes(t)) ?? 'spell';
+  const base = ['creature', 'artifact', 'enchantment', 'spell'].flatMap(t => fresh(open.filter(d => type(d) === t), seen, 6));
   const bar = run.deck.filter(d => !isLand(d)).map(d => rate(d, run.commander)).sort((a, b) => a - b);
   const mid = bar[Math.floor(bar.length * 0.5)] ?? 0;
   const offer = (rare: boolean, k: number): Offer => {
     const odds = rare ? { common: 0, uncommon: 0.2, rare: 1.2, mythic: 1 } : { common: Math.max(0.05, 0.5 - F * 0.08), uncommon: 1, rare: 0.12 + F * 0.07, mythic: F * 0.02 };
     const scored = base.filter(d => !used.has(d.name)).map(d => ({ d, v: (rate(d, run.commander) - mid) * 0.42 + Math.log((odds as Record<string, number>)[d.rarity] || 0.001) * 0.8 + r() * 3.6 })).sort((a, b) => b.v - a.v).map(x => x.d);
-    // Each row gives a creature, an answer and something else, so the choice is a real one.
-    const out: CardDef[] = [];
+    // Each row has a creature, an artifact or enchantment, and something different again, so the choice is a real one.
+    const out: CardDef[] = [], is = (...t: string[]) => (d: CardDef) => kindOf(d) === 'other' && t.some(x => d.types.includes(x)), turn = k + run.floor;
     const grab = (f: (d: CardDef) => boolean) => { const d = scored.find(x => f(x) && !out.includes(x)); if (d) { out.push(d); used.add(d.name); } };
-    grab(d => d.types.includes('creature'));
-    grab(d => (k % 2 ? d.tags.includes('removal') || d.tags.includes('counter') || d.tags.includes('wipe') : d.tags.includes('draw') || d.tags.includes('ramp')) && !out.some(o => o === d));
-    grab(d => !d.types.includes('creature') || out[0]?.tags.join() !== d.tags.join());
+    grab(d => kindOf(d) === 'creature');
+    grab(is(turn % 2 ? 'enchantment' : 'artifact'));
+    if (out.length < 2) grab(is('artifact', 'enchantment'));
+    grab(turn % 3 === 2 ? is(turn % 2 ? 'artifact' : 'enchantment') : is('instant', 'sorcery'));
     while (out.length < 3 && scored.some(d => !out.includes(d))) grab(() => true);
     return { cards: out, rare };
   };
@@ -235,12 +248,14 @@ export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 
 }
 export const makeBoons = (run: Run) => some(rngAt(run, 60), Object.keys(BOONS).filter(b => b === 'life' || b === 'try' || b === 'treasure' || !run.boons.includes(b)), 3);
 
-/** Takes a card. The weakest card of the same kind steps out to the sideboard. */
+/** Whether a card can join without another leaving, because some were benched. */
+export const hasRoom = (run: Run) => run.deck.length < formatOf(run).size - 1;
+/** Takes a card. The one at `out` moves to the bench; pass -1 when there's room. */
 export function take(run: Run, d: CardDef, out: number): Run {
   const deck = [...run.deck], side = [...run.side];
   if (out >= 0) { const [x] = deck.splice(out, 1); if (!x.supers.includes('basic')) side.push(x); }
   deck.push(d);
-  return { ...run, deck, side, taken: run.taken + 1 };
+  return { ...run, deck, side, taken: run.taken + 1, kept: [...(run.kept ?? []), d.name] };
 }
 
 /* ---------- saving ---------- */
