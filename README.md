@@ -9,14 +9,16 @@ npm install
 npm run dev
 ```
 
-`npm run build` writes a single self-contained `dist/index.html` you can open directly or host anywhere. `npm test` runs the engine tests.
+`npm run build` writes a single self-contained `dist/index.html` you can open directly or host anywhere. `npm run cards` then adds `dist/cards`, every Commander-legal card in small files, so the game has the whole pool and starts quickly. Without those files it searches Scryfall live, which is slower and sees fewer cards. `npm test` runs the tests.
 
 ## Put it online
 
 The game is a static page with no server, so any static host works.
 
 - **GitHub Pages** (public repositories, or private ones on a paid GitHub plan): choose Settings → Pages → Source → GitHub Actions, then Actions → Publish → Run workflow. After that, every push to `main` publishes by itself.
-- **Anywhere else**: build command `npm run build`, output folder `dist`.
+- **Anywhere else**: build command `npm run build && npm run cards`, output folder `dist`.
+
+The site also republishes itself every Tuesday to pick up new sets. GitHub pauses that schedule if a public repository sees no activity for 60 days; any push starts it again.
 
 ## Sign in with Google (optional)
 
@@ -32,7 +34,8 @@ The game keeps the name, photo and account number Google sends, only in the brow
 
 | Part | Where |
 | --- | --- |
-| Card data and images, live from Scryfall, at most two searches a second, cached for a week | `src/game/api.ts` |
+| Preparing every card from Scryfall's bulk file when publishing | `scripts/cards.mts`, `src/game/rows.ts` |
+| Loading cards, and live Scryfall searches when there are no card files | `src/game/api.ts` |
 | Reads a card's rules text into actions | `src/engine/parse.ts`, `text.ts` |
 | Rules: zones, mana, triggers, stack, combat | `src/engine/game.ts`, `mana.ts` |
 | Opponents' decisions | `src/engine/ai.ts` |
@@ -40,6 +43,7 @@ The game keeps the name, photo and account number Google sends, only in the brow
 | Floors, conditions, bonuses, rewards, perks | `src/game/run.ts` |
 | Playmats: shrunk in the browser, never uploaded, deleted when the climb ends | `src/game/mat.ts`, `run.ts` |
 | Google sign-in | `src/game/google.ts` |
+| Large card previews, with keyword reminders | `src/ui/preview.tsx` |
 | Interface | `src/ui/` |
 
 Opponents, and by default you, only get cards the reader fully understands. Anything else can still be allowed in when you start a climb; the part the game can't run is shown so you can do it by hand.

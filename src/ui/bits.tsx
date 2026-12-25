@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { CardDef, Color } from '../engine/types';
+import { drawn } from './preview';
 
 export const COLOR_NAME: Record<Color, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' };
 
@@ -22,9 +23,10 @@ const missing = new Set<string>();
 export function Face({ d, small, eager }: { d: CardDef; small?: boolean; eager?: boolean }) {
   const src = small ? d.imgSmall || d.img : d.img;
   const [bad, setBad] = useState(missing.has(src));
-  if (src && !bad) return <img className="face" src={src} alt={d.name} draggable={false} loading={eager ? 'eager' : 'lazy'} onError={() => { missing.add(src); setBad(true); }} />;
+  drawn.set(d.id, d);
+  if (src && !bad) return <img className="face" data-def={d.id} src={src} alt={d.name} draggable={false} loading={eager ? 'eager' : 'lazy'} onError={() => { missing.add(src); setBad(true); }} />;
   return (
-    <div className="face tile" data-c={d.colors.length > 1 ? 'M' : d.colors[0] ?? 'C'}>
+    <div className="face tile" data-def={d.id} data-c={d.colors.length > 1 ? 'M' : d.colors[0] ?? 'C'}>
       <strong>{d.name}</strong>
       {d.mana && <span className="cost"><Rules text={d.mana} /></span>}
       <small>{d.type}</small>

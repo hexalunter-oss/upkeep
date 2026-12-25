@@ -27,10 +27,13 @@ export interface Agent {
 export interface Ctx { me: number; src: number; x: number; tg: Ref[][]; it: Ref[]; that?: number; amt: number; kicked?: boolean; body?: Body; lki?: { p: number; t: number } }
 export interface View { p: number; t: number; kw: Set<string>; cant: Set<string> }
 
+/** Counters that hand out the keyword they're named after. */
+const KWCTR = new Set(['flying', 'indestructible', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'menace', 'reach', 'hexproof']);
 const clone = <T,>(x: T): T => structuredClone(x);
 export const pname = (p: Player) => (p.human ? 'You' : p.name);
 
 export class GameOver extends Error {}
+type Helper = boolean | 'artifact';
 
 export class Game {
   views = new Map<number, View>();
@@ -96,7 +99,7 @@ export class Game {
     this.views.clear();
     for (const id of this.s.bf) {
       const i = this.i(id), kw = new Set([...this.def(id).kw, ...i.eot.kw, ...i.forever.kw]);
-      for (const c of Object.keys(i.ctr)) if (i.ctr[c] > 0 && ['flying', 'indestructible'].includes(c)) kw.add(c);
+      for (const c of Object.keys(i.ctr)) if (i.ctr[c] > 0 && KWCTR.has(c)) kw.add(c);
       if (this.s.start.twist === 'haste') kw.add('haste');
       this.views.set(id, { ...this.base(id), kw, cant: new Set(i.eot.cant) });
     }
@@ -203,6 +206,7 @@ export class Game {
       case 'selfAttacking': return (this.s.inst[x.src]?.atk ?? -1) >= 0;
       case 'hasCounter': return (this.s.inst[x.src]?.ctr['+1/+1'] ?? 0) > 0;
       case 'monstrous': return !!this.s.inst[x.src]?.monstrous;
+      case 'fresh': return P.turns - (this.s.inst[x.src]?.came ?? -9) === 1;
     }
   }
 
@@ -261,6 +265,9 @@ export class Game {
     }
     if (was === 'bf') {
       for (const x of this.s.bf) if (this.i(x).attached === id) { this.i(x).attached = 0; }
+      // Letting go of something this was in control of.
+      const held = this.lki.get(id)!.attached;
+      if (held && this.s.inst[held]?.zone === 'bf' && this.s.defs[i.def].ab.some(a => a.k === 'static' && a.s === 'steal')) { const h = this.i(held); h.ctrl = h.owner; h.sick = true; h.atk = -1; h.blk = 0; }
       for (const l of this.s.links.filter(l => l.src === id)) for (const e of l.ids) if (this.s.inst[e]?.zone === 'exile' && !this.i(e).token) this.enter(e, this.i(e).owner);
       this.s.links = this.s.links.filter(l => l.src !== id);
     }
@@ -283,6 +290,8 @@ export class Game {
       if (a.s === 'etbCounters' && (!a.cond || this.check(a.cond, c))) i.ctr[a.counter!] = (i.ctr[a.counter!] ?? 0) + this.amount(a.n!, c);
     }
     if (opt.on && this.s.inst[opt.on]?.zone === 'bf') i.attached = opt.on;
+    i.came = this.P(ctrl).turns;
+    if (i.attached && this.def(id).ab.some(a => a.k === 'static' && a.s === 'steal')) { const h = this.i(i.attached); if (h.ctrl !== ctrl) { h.ctrl = ctrl; h.sick = true; h.atk = -1; h.blk = 0; } }
     this.touch();
     this.emit('enters', id, { it: [this.ref(id)], that: ctrl, x: opt.x });
   }
@@ -298,9 +307,9 @@ export class Game {
   }
 
   /* ---------- events and triggers ---------- */
-  emit(e: string, id: number | null, info: Partial<Ctx> & { pl?: number; nth?: number; alone?: boolean; count?: number } = {}) {
+  emit(e: string, id: number | null, info: Partial<Ctx> & { pl?: number; nth?: number; alone?: boolean; count?: number; spell?: boolean } = {}) {
     const scan = [...this.s.bf];
-    if (e === 'castself' && id) scan.push(id);
+    if ((e === 'castself' || e === 'cycle') && id) scan.push(id);
     for (const src of scan) {
       const d = this.def(src), me = this.i(src).ctrl;
       for (const a of d.ab) {
@@ -319,14 +328,16 @@ export class Game {
       }
     }
   }
-  private hears(w: Trig['on'][number], e: string, src: number, me: number, id: number | null, info: { pl?: number; nth?: number; alone?: boolean; amt?: number; count?: number }): boolean {
+  private hears(w: Trig['on'][number], e: string, src: number, me: number, id: number | null, info: { pl?: number; nth?: number; alone?: boolean; amt?: number; count?: number; spell?: boolean }): boolean {
     const self = 'self' in w && w.self;
     if (w.e !== e && !(w.e === 'dies' && e === 'gone' && (self || !w.f?.any.some(a => a.types?.includes('creature'))))) return false;
     switch (w.e) {
-      case 'upkeep': case 'end': case 'combat': case 'drawstep': case 'main':
+      case 'upkeep': case 'end': case 'combat': case 'drawstep': case 'main': case 'main2':
         return w.who === 'any' || (w.who === 'you') === (this.s.active === me);
       case 'cast': return (w.who === 'any' || (w.who === 'you') === (info.pl === me)) && (!w.nth || w.nth === info.nth) && this.match(id!, w.f, me, src);
-      case 'castself': return id === src;
+      case 'castself': case 'unblocked': case 'untapped': case 'hitc': case 'blkc': case 'blkdc': case 'monstrous': return id === src;
+      case 'cycle': return w.any ? info.pl === me && id !== src : id === src;
+      case 'targeted': return id === src && (w.by === 'any' || (w.by === 'you') === (info.pl === me)) && (!w.spell || !!info.spell);
       case 'draw': return (w.who === 'you') === (info.pl === me) && (!w.nth || w.nth === info.nth);
       case 'gain': return info.pl === me;
       case 'loselife': return info.pl !== me;
@@ -337,11 +348,12 @@ export class Game {
       case 'tapped': return id === src;
       default: {
         if ('alone' in w && w.alone && !info.alone) return false;
+        if ('with' in w && w.with && (info.count ?? 0) <= w.with) return false;
         if (self) return id === src;
         if ('attached' in w && w.attached) return this.i(src).attached === id;
         if (id === null) return false;
         // Control is read as it was, for things that have already left.
-        return w.f ? this.match(id, w.f, me, src) : true;
+        return 'f' in w && w.f ? this.match(id, w.f, me, src) : true;
       }
     }
   }
@@ -366,10 +378,13 @@ export class Game {
         c.tg = tg; c.body = body;
         this.log(q.me, `${this.def(q.src).name} triggers`, this.i(q.src).def);
         await this.beat('trigger', { id: q.src, by: q.me });
+        this.pointed(tg, q.me, false);
         await this.run(body.do, c);
       }
     } finally { this.depth--; }
   }
+  /** Tells permanents they've just been targeted. */
+  private pointed(tg: Ref[][], pl: number, spell: boolean) { for (const r of tg.flat()) if ('o' in r && this.s.inst[r.o]?.zone === 'bf') this.emit('targeted', r.o, { pl, spell, it: [r] }); }
   private end() {
     const live = this.alive();
     if (!this.s.over && live.length <= 1) { this.s.over = true; this.s.winner = live[0]?.id ?? -1; this.touch(); }
@@ -488,7 +503,7 @@ export class Game {
   }
 
   /* ---------- mana ---------- */
-  sources(p: number, opt: { convoke?: boolean; keep?: Set<number> } = {}): Source[] {
+  sources(p: number, opt: { convoke?: Helper; keep?: Set<number> } = {}): Source[] {
     const out: Source[] = [];
     for (const id of this.bf(p)) {
       if (opt.keep?.has(id)) continue;
@@ -502,6 +517,7 @@ export class Game {
       d.ab.forEach((a, n) => {
         if (a.k !== 'act' || !a.mana || !a.cost.tap || slow) return;
         if (a.cost.sac || a.cost.discard || a.cost.tapOther || a.cost.removeCtr) return;
+        if (a.cond && !this.check(a.cond, this.ctx(p, id))) return;
         const e = a.do[0]; if (e.op !== 'mana') return;
         const k = this.amount(e.n, this.ctx(p, id));
         if (k < 1) return;
@@ -516,6 +532,7 @@ export class Game {
       });
       if (!best && !slow) for (const { st, id: g } of this.statics('grantMana')) if (this.match(id, st.on as Filter, this.i(g).ctrl, g)) best = { id, ab: -1, opts: st.opts!, hold: 15 };
       if (best) out.push(best);
+      else if (opt.convoke === 'artifact') { if (d.types.includes('artifact')) out.push({ id, ab: -1, opts: ['C'], hold: 55, convoke: true }); }
       else if (opt.convoke && creature) out.push({ id, ab: -1, opts: d.colors.length ? [...d.colors] : ['C'], hold: 60, convoke: true });
     }
     return out;
@@ -535,8 +552,16 @@ export class Game {
     need.generic = Math.max(0, need.generic - less);
     return need;
   }
-  plan(p: number, need: Need, opt: { convoke?: boolean; keep?: Set<number> } = {}): Plan | null { return solve(need, this.P(p).mana, this.sources(p, opt)); }
-  async pay(p: number, need: Need, opt: { convoke?: boolean; keep?: Set<number> } = {}): Promise<boolean> {
+  /** What can be tapped to help pay for a card, besides mana. */
+  private helper(d: CardDef): Helper { return d.kw.includes('convoke') ? true : d.kw.includes('improvise') ? 'artifact' : false; }
+  /** Delve: trims the cost by as few graveyard cards as it takes. Returns how many to exile. */
+  private delve(p: number, d: CardDef, need: Need, convoke: Helper): number {
+    let k = 0;
+    if (d.kw.includes('delve')) while (need.generic > 0 && k < this.P(p).gy.length && !this.plan(p, need, { convoke })) { need.generic--; k++; }
+    return k;
+  }
+  plan(p: number, need: Need, opt: { convoke?: Helper; keep?: Set<number> } = {}): Plan | null { return solve(need, this.P(p).mana, this.sources(p, opt)); }
+  async pay(p: number, need: Need, opt: { convoke?: Helper; keep?: Set<number> } = {}): Promise<boolean> {
     const plan = this.plan(p, need, opt);
     if (!plan) return false;
     const P = this.P(p);
@@ -621,7 +646,8 @@ export class Game {
     if (!opt.free) {
       const need = this.price(p, id, { flash: flash && flash.k === 'alt' ? flash.cost : undefined });
       for (const a of d.ab) if (a.k === 'addcost' && a.cost.mana) { const q = readCost(a.cost.mana); need.pips.push(...q.pips); need.generic += q.generic; }
-      if (!this.plan(p, need, { convoke: d.kw.includes('convoke') })) {
+      this.delve(p, d, need, this.helper(d));
+      if (!this.plan(p, need, { convoke: this.helper(d) })) {
         const short = total(need) - this.ready(p);
         return short > 0 ? `Needs ${short} more mana` : 'Missing a color of mana';
       }
@@ -643,7 +669,7 @@ export class Game {
     if (d.types.includes('land')) { await this.playLand(p, id, opt.free); return true; }
     const flashAb = i.zone === 'gy' ? d.ab.find(a => a.k === 'alt') : undefined;
     const flash = flashAb && flashAb.k === 'alt' ? flashAb.cost : undefined;
-    const convoke = d.kw.includes('convoke');
+    const convoke = this.helper(d);
     const c = this.ctx(p, id);
     // X, kicker, modes and targets are all settled before anything is spent.
     if (readCost(d.mana).x) {
@@ -678,6 +704,7 @@ export class Game {
     // Ward is paid automatically when there's mana for it.
     const need = price(kicked);
     let warded = false;
+    const dug = opt.free ? 0 : this.delve(p, d, need, convoke);
     if (!opt.free) {
       let w = 0;
       for (const r of tg.flat()) if ('o' in r && this.i(r.o).zone === 'bf' && this.i(r.o).ctrl !== p && this.has(r.o, 'ward')) w += this.def(r.o).kwN.ward ?? 2;
@@ -687,6 +714,8 @@ export class Game {
     if (!opt.free) {
       for (const a of add) { const r = await this.payExtras(p, id, { ...a, mana: undefined }, i.def); if (!r.ok) return false; if (r.it) c.it = r.it; }
       if (!(await this.pay(p, need, { convoke }))) return false;
+      // Lands and cheap cards go first.
+      for (const x of [...P.gy].filter(x => x !== id).sort((a, b) => this.def(a).cmc - this.def(b).cmc).slice(0, dug)) this.move(x, 'exile');
     }
     if (i.cmdr && i.zone === 'cmd') { P.tax[id] = (P.tax[id] ?? 0) + 1; if (!P.s.cmdTurn) P.s.cmdTurn = P.turns; }
     this.detach(id); i.zone = 'stack'; i.ctrl = p; i.zc++; i.kicked = kicked; i.wasCast = true;
@@ -697,6 +726,8 @@ export class Game {
     this.touch();
     this.emit('cast', id, { pl: p, nth: P.t.cast, it: [this.ref(id)] });
     this.emit('castself', id, { pl: p, it: [this.ref(id)] });
+    this.pointed(tg, p, true);
+    const before = this.s.players.reduce((n, q) => n + q.t.cast, 0) - 1;
     await this.beat('cast', { id, by: p });
     await this.flush();
     if (warded) { item.countered = true; this.log(p, `Ward counters ${d.name}`); }
@@ -720,7 +751,9 @@ export class Game {
         c.tg = tg; c.body = body;
         const fizz = body.targets.length > 0 && tg.flat().length > 0 && !tg.flat().some(r => this.ok(r) || this.s.stack.some(k => 'o' in r && k.card === r.o));
         if (!fizz) await this.run(body.do, c);
-        if (this.i(id).zone === 'stack') this.move(id, flash ? 'exile' : 'gy');
+        // Storm: again for each spell that came before it this turn.
+        if (d.kw.includes('storm')) for (let k = 0; k < Math.min(before, 30); k++) { c.it = []; await this.run(body.do, c); }
+        if (this.i(id).zone === 'stack') this.move(id, flash ? 'exile' : kicked && d.ab.some(a => a.k === 'kicker' && a.back) ? 'hand' : 'gy');
         await this.beat('resolve', { id, by: p });
       }
     }
@@ -754,6 +787,8 @@ export class Game {
     if (i.zone !== from || (from === 'bf' ? i.ctrl : i.owner) !== p) return 'Not available';
     if (from === 'bf' && this.view(id).cant.has('activate')) return 'Its abilities are locked';
     if (a.sorcery && !this.sorceryOk(p)) return 'Wait for your main phase';
+    if (a.early && this.s.attackDone) return 'Only before attacking';
+    if (a.cond && !this.check(a.cond, this.ctx(p, id))) return 'Not yet. Check what it needs';
     if (a.once && i.once === this.s.turn) return 'Once each turn';
     if (a.crew) {
       if (i.eot.kw.includes('crewed')) return 'Already crewed';
@@ -790,7 +825,9 @@ export class Game {
     const r = await this.payExtras(p, id, a.cost, i.def);
     if (!r.ok) return false;
     if (r.it) c.it = r.it;
+    if (a.cost.discardSelf && /cycling/i.test(a.text)) this.emit('cycle', id, { pl: p });
     c.tg = tg; c.body = a;
+    this.pointed(tg, p, false);
     if (!a.mana) {
       this.log(p, `${pname(this.P(p))} use${this.P(p).human ? '' : 's'} ${this.def(id).name}${tg.flat().length ? ` on ${tg.flat().map(x => this.nameOf(x)).join(', ')}` : ''}`, i.def);
       await this.beat('activate', { id, by: p });
@@ -833,6 +870,7 @@ export class Game {
       if (kw.has('wither')) i.ctr['-1/-1'] = (i.ctr['-1/-1'] ?? 0) + n; else i.dmg += n;
       if (kw.has('deathtouch')) i.dtDmg = true;
       this.emit('damaged', r.o, { amt: n, it: [r] });
+      if (combat) this.emit('hitc', src, { it: [r], amt: n, that: i.ctrl });
     }
     if (kw.has('lifelink')) this.gain(me, n);
     this.touch();
@@ -872,7 +910,7 @@ export class Game {
           const from = this.P(p).hand.filter(id => this.match(id, { ...e.f, ctrl: undefined }, c.me));
           if (!from.length) continue;
           const [id]: number[] = await A.ask(this, c.me, { t: 'pick', from, min: 1, max: 1, why: 'seize', card, good: true });
-          if (id) this.discard(p, id);
+          if (id) { if (e.exile) this.move(id, 'exile'); else this.discard(p, id); }
         }
         return;
       }
@@ -883,7 +921,7 @@ export class Game {
         else for (const p of this.whos(e.who, c)) this.hurt(src, { p }, n);
         return;
       }
-      case 'destroy': for (const id of this.objs(await this.pickSel(e.o, c, false))) if (this.i(id).zone === 'bf' && !this.has(id, 'indestructible')) this.kill(id); return;
+      case 'destroy': for (const id of this.objs(await this.pickSel(e.o, c, false))) if (this.i(id).zone === 'bf' && !this.has(id, 'indestructible')) { if (e.hard) this.i(id).eot.regen = 0; this.kill(id); } return;
       case 'exile': {
         const ids = this.objs(await this.pickSel(e.o, c, false));
         for (const id of ids) this.move(id, 'exile');
@@ -891,11 +929,11 @@ export class Game {
         if (e.until && this.i(c.src)?.zone === 'bf') this.s.links.push({ src: c.src, ids });
         return;
       }
-      case 'bounce': for (const id of this.objs(await this.pickSel(e.o, c, false))) this.move(id, 'hand'); return;
+      case 'bounce': for (const id of this.objs(await this.pickSel(e.o, c, false))) if (['bf', 'gy', 'exile'].includes(this.i(id).zone)) this.move(id, 'hand'); return;
       case 'totop': for (const id of this.objs(await this.pickSel(e.o, c, false))) this.move(id, 'lib'); return;
       case 'tobottom': for (const id of this.objs(await this.pickSel(e.o, c, false))) this.move(id, 'lib', { bottom: true }); return;
       case 'tap': for (const id of this.objs(await this.pickSel(e.o, c, false))) { this.i(id).tapped = true; this.emit('tapped', id, {}); } this.touch(); return;
-      case 'untap': for (const id of this.objs(await this.pickSel(e.o, c, true))) this.i(id).tapped = false; this.touch(); return;
+      case 'untap': for (const id of this.objs(await this.pickSel(e.o, c, true))) this.untap(id); this.touch(); return;
       case 'sac': for (const id of this.objs(this.sel(e.o, c))) if (this.i(id).zone === 'bf') { this.emit('sac', id, { pl: this.i(id).ctrl }); this.move(id, 'gy'); } return;
       case 'stun': for (const id of this.objs(this.sel(e.o, c))) this.i(id).stun++; this.touch(); return;
       case 'detain': for (const id of this.objs(this.sel(e.o, c))) this.i(id).eot.cant.push('attack', 'block', 'activate'); this.touch(); return;
@@ -911,7 +949,7 @@ export class Game {
         const from = this.creatures(c.me).filter(x => this.i(x).token).sort((a, b) => this.view(b).p - this.view(a).p);
         if (from[0]) this.createToken(this.def(from[0]), c.me); return;
       }
-      case 'life': { const n = N(e.n); for (const p of this.whos(e.who, c)) e.lose ? this.loseLife(p, n) : this.gain(p, n); c.amt = n; return; }
+      case 'life': { const n = N(e.n); for (const p of this.whos(e.who, c)) e.lose ? this.loseLife(p, n) : this.gain(p, n); c.amt = e.lose ? n * this.whos(e.who, c).length : n; return; }
       case 'token': {
         const n = Math.min(N(e.n), 40), d = tokenDef(e.tok), ids: number[] = [];
         for (const p of this.whos(e.who, c)) {
@@ -946,16 +984,37 @@ export class Game {
         const pa = this.view(a).p, pb = this.view(b).p;
         this.hurt(a, this.ref(b), pa); this.hurt(b, this.ref(a), pb); return;
       }
+      case 'back': for (const r of this.sel(e.o, c)) if ('o' in r && ['exile', 'gy'].includes(this.i(r.o).zone) && !this.i(r.o).token) { this.enter(r.o, this.i(r.o).owner); c.it = [this.ref(r.o)]; } return;
+      case 'shufflein': for (const id of this.objs(this.sel(e.o, c))) { const o = this.i(id).owner; this.move(id, 'lib'); this.shuffle(this.P(o).lib); } return;
+      case 'protect': {
+        const ids = this.objs(this.sel(e.o, c)); if (!ids.length) return;
+        const names = Object.keys(COLN).filter(k => k !== 'colorless');
+        const k: number = (await A.ask(this, c.me, { t: 'mode', labels: names.map(n => n[0].toUpperCase() + n.slice(1)), min: 1, max: 1, card, list: [], src: c.src }))?.[0] ?? 0;
+        for (const id of ids) this.i(id).eot.kw.push(`protection from ${names[k]}`);
+        this.log(c.me, `Protection from ${names[k]}`); this.touch(); return;
+      }
+      case 'later': (this.s.later ??= []).push({ at: e.at, not: this.s.phase === (e.at === 'end' ? 'end' : 'untap') ? this.s.turn : 0, me: c.me, src: c.src, it: c.it, tg: c.tg, amt: c.amt, x: c.x, do: e.do }); return;
+      case 'amass': {
+        const n = N(e.n); let [army] = this.creatures(c.me).filter(x => this.def(x).subs.includes('army'));
+        army ??= this.createToken(tokenDef({ name: `${e.sub[0].toUpperCase() + e.sub.slice(1)} Army`, p: 0, t: 0, types: ['creature'], subs: [e.sub, 'army'], colors: ['B'], kw: [] }), c.me);
+        this.i(army).ctr['+1/+1'] = (this.i(army).ctr['+1/+1'] ?? 0) + n; c.it = [this.ref(army)]; this.emit('counters', army, { amt: n, it: c.it }); this.touch(); return;
+      }
+      case 'bolster': {
+        const [w] = this.creatures(c.me).sort((a, b) => this.view(a).t - this.view(b).t || this.view(b).p - this.view(a).p), n = N(e.n);
+        if (w && n) { this.i(w).ctr['+1/+1'] = (this.i(w).ctr['+1/+1'] ?? 0) + n; this.emit('counters', w, { amt: n, it: [this.ref(w)] }); this.touch(); } return;
+      }
+      case 'tick': { const i = this.s.inst[c.src]; if (i?.zone !== 'bf') return; const had = i.ctr[e.c] ?? 0; i.ctr[e.c] = Math.max(0, had - 1); if (e.c === 'fade' ? had < 1 : had <= 1) { this.emit('sac', c.src, { pl: i.ctrl }); this.move(c.src, 'gy'); } this.touch(); return; }
       case 'search': {
-        const P = this.P(c.me), from = P.lib.filter(id => this.match(id, { ...e.f, ctrl: undefined }, c.me));
+        const S = e.who ? this.whos(e.who, c)[0] : c.me; if (S === undefined) return;
+        const P = this.P(S), from = P.lib.filter(id => this.match(id, { ...e.f, ctrl: undefined }, S));
         if (from.length) {
           // One of each card is enough to choose from.
           const uniq = [...new Map(from.map(id => [this.i(id).def, id])).values()];
-          const ids: number[] = await A.ask(this, c.me, { t: 'pick', from: e.n > 1 ? from.filter((id, k) => from.findIndex(q => this.i(q).def === this.i(id).def) >= k - 1) : uniq, min: 0, max: e.n, why: e.dest === 'bf' || this.def(from[0]).types.includes('land') ? 'land' : 'search', card, good: true }) ?? [];
-          for (const id of ids) { if (e.dest === 'bf') this.enter(id, c.me, { tapped: e.tapped }); else if (e.dest === 'hand') this.move(id, 'hand'); }
+          const ids: number[] = await this.agents[S].ask(this, S, { t: 'pick', from: e.n > 1 ? from.filter((id, k) => from.findIndex(q => this.i(q).def === this.i(id).def) >= k - 1) : uniq, min: 0, max: e.n, why: e.dest === 'bf' || this.def(from[0]).types.includes('land') ? 'land' : 'search', card, good: true }) ?? [];
+          for (const id of ids) { if (e.dest === 'bf') this.enter(id, S, { tapped: e.tapped }); else if (e.dest === 'hand') this.move(id, 'hand'); }
           this.shuffle(P.lib);
           if (e.dest === 'top') for (const id of ids) { P.lib.splice(P.lib.indexOf(id), 1); P.lib.unshift(id); }
-          if (ids.length) this.log(c.me, `${pname(P)} ${P.human ? 'find' : 'finds'} ${ids.map(id => this.def(id).name).join(', ')}`);
+          if (ids.length) this.log(S, `${pname(P)} ${P.human ? 'find' : 'finds'} ${ids.map(id => this.def(id).name).join(', ')}`);
         }
         this.touch(); return;
       }
@@ -970,8 +1029,8 @@ export class Game {
       case 'look': {
         const P = this.P(c.me), top = P.lib.slice(0, N(e.n)); if (!top.length) return;
         const from = e.f ? top.filter(id => this.match(id, { ...e.f!, ctrl: undefined }, c.me)) : top;
-        const ids: number[] = from.length ? await A.ask(this, c.me, { t: 'pick', from, min: e.f ? 0 : Math.min(e.take, from.length), max: Math.min(e.take, from.length), why: 'take', card, good: true }) ?? [] : [];
-        for (const id of top) this.move(id, ids.includes(id) ? 'hand' : e.rest === 'gy' ? 'gy' : 'lib', { bottom: true });
+        const ids: number[] = e.all ? from : from.length ? await A.ask(this, c.me, { t: 'pick', from, min: e.f ? 0 : Math.min(e.take, from.length), max: Math.min(e.take, from.length), why: 'take', card, good: true }) ?? [] : [];
+        for (const id of top) if (e.dest === 'bf' && ids.includes(id)) this.enter(id, c.me, { tapped: e.tapped }); else this.move(id, ids.includes(id) ? 'hand' : e.rest === 'gy' ? 'gy' : 'lib', { bottom: true });
         return;
       }
       case 'impulse': {
@@ -1030,7 +1089,7 @@ export class Game {
       case 'exilegy': for (const p of this.whos(e.who, c)) for (const id of [...this.P(p).gy]) this.move(id, 'exile'); return;
       case 'wheel': for (const p of this.whos(e.who, c)) { for (const id of [...this.P(p).hand]) this.discard(p, id); this.draw(p, e.n); } return;
       case 'shuffle': this.shuffle(this.P(c.me).lib); return;
-      case 'monstrous': if (this.s.inst[c.src]) this.i(c.src).monstrous = true; return;
+      case 'monstrous': if (this.s.inst[c.src]) { this.i(c.src).monstrous = true; this.emit('monstrous', c.src, { it: [this.ref(c.src)] }); } return;
       case 'cascade': return;
       case 'may': {
         if (e.cost && !(this.costOk(c.me, c.src, e.cost) && (!e.cost.mana || this.plan(c.me, readCost(e.cost.mana))))) return;
@@ -1092,7 +1151,7 @@ export class Game {
     this.log(p, `${pname(this.P(p))} attack${this.P(p).human ? '' : 's'} ${who.map(w => (this.P(w).human ? 'you' : this.P(w).name)).join(' and ')} with ${decl.length === 1 ? this.def(decl[0].id).name : `${decl.length} creatures`}`);
     this.touch();
     await this.beat('attack', { ids: decl.map(d => d.id), by: p });
-    for (const d of decl) this.emit('attacks', d.id, { it: [this.ref(d.id)], that: d.at, alone: decl.length === 1 });
+    for (const d of decl) this.emit('attacks', d.id, { it: [this.ref(d.id)], that: d.at, alone: decl.length === 1, count: decl.length });
     this.emit('youattack', null, { pl: p, count: decl.length });
     await this.flush();
     for (const o of this.opps(p)) await this.agents[o.id].window(this, o.id, 'attacks');
@@ -1106,8 +1165,10 @@ export class Game {
       if (bl.length) this.log(w, `${pname(this.P(w))} block${this.P(w).human ? '' : 's'} with ${bl.map(([b]) => this.def(b).name).join(', ')}`);
       this.touch();
       for (const [b] of bl) this.emit('blocks', b, { it: [this.ref(b)] });
-      for (const a of new Set(bl.map(x => x[1]))) this.emit('blocked', a, { it: [this.ref(a)] });
+      for (const a of new Set(bl.map(x => x[1]))) this.emit('blocked', a, { it: [this.ref(a)], that: this.i(a).atk });
+      for (const [b, a] of bl) { this.emit('blkc', b, { it: [this.ref(a)], that: p }); this.emit('blkdc', a, { it: [this.ref(b)], that: w }); }
     }
+    for (const a of this.attackers()) if (!this.i(a).blocked) this.emit('unblocked', a, { it: [this.ref(a)], that: this.i(a).atk });
     await this.flush();
     await this.beat('blocks', { by: p });
     for (const q of this.alive()) await this.agents[q.id].window(this, q.id, 'blocks');
@@ -1121,6 +1182,17 @@ export class Game {
     for (const id of S.bf) { const i = this.i(id); i.atk = -1; i.blk = 0; i.blocked = false; }
     S.phase = 'main2';
     this.touch();
+    this.emit('main2', null, {});
+    await this.flush();
+  }
+  /** The beginning of combat. Happens once a turn, whether or not anyone attacks. */
+  async startCombat() { if (this.s.fought) return; this.s.fought = true; this.emit('combat', null, {}); await this.flush(); }
+  untap(id: number) { const i = this.i(id); if (!i.tapped) return; i.tapped = false; this.emit('untapped', id, { it: [this.ref(id)] }); }
+  private async runLater(at: 'end' | 'upkeep') {
+    // "The next end step" said during an end step means the one after.
+    const due = (this.s.later ?? []).filter(l => l.at === at && l.not !== this.s.turn); if (!due.length) return;
+    this.s.later = this.s.later!.filter(l => !due.includes(l));
+    for (const l of due) await this.run(l.do, { ...this.ctx(l.me, l.src), it: l.it, tg: l.tg, amt: l.amt, x: l.x });
     await this.flush();
   }
   attackers() { return this.s.bf.filter(id => this.i(id).atk >= 0); }
@@ -1162,21 +1234,25 @@ export class Game {
     // A saved game resumes in the middle of a main phase.
     if (S.phase === 'untap') {
       P.turns++; P.landsLeft = 1 + (S.start.twist === 'overgrowth' ? 1 : 0) + this.statics('extraLand').filter(x => this.i(x.id).ctrl === p).length;
-      S.attackDone = false;
+      S.attackDone = false; S.fought = false;
       for (const q of S.players) q.t = { cast: 0, drew: 0, gained: 0, lostLife: 0, attacked: 0, dealt: 0 };
       const stay = new Set(this.statics('noUntap').flatMap(({ st, id }) => (st.on === 'self' ? [id] : [this.i(id).attached])));
-      for (const id of this.bf(p)) { const i = this.i(id); i.sick = false; if (i.stun > 0) i.stun--; else if (!stay.has(id)) i.tapped = false; if (i.goad === p) i.goad = -1; }
+      for (const id of this.bf(p)) { const i = this.i(id); i.sick = false; if (i.stun > 0) i.stun--; else if (!stay.has(id)) this.untap(id); if (i.goad === p) i.goad = -1; }
+      this.log(p, P.human ? 'Your turn' : `${P.name}’s turn`);
       this.touch();
       await this.beat('turn', { by: p });
       this.emit('upkeep', null, {}); await this.flush();
+      await this.runLater('upkeep');
       if (!(S.turn === 1 && S.players.length === 2)) this.draw(p, S.start.twist === 'plenty' ? 2 : 1);
       this.emit('drawstep', null, {}); await this.flush();
       S.phase = 'main1';
       this.emit('main', null, {}); await this.flush();
     }
     await this.agents[p].main(this, p);
+    if (!S.fought) { await this.startCombat(); this.emit('main2', null, {}); await this.flush(); }
     S.phase = 'end';
     this.emit('end', null, {}); await this.flush();
+    await this.runLater('end');
     if (S.start.twist === 'drain') { this.loseLife(p, 1); await this.flush(); }
     for (const o of this.opps(p)) await this.agents[o.id].window(this, o.id, 'end');
     // Undo may have replaced the player objects since the turn began, so read them fresh.
@@ -1210,7 +1286,7 @@ export class Game {
   }
 
   snapshot(): State { const { defs, ...rest } = this.s; return { ...clone(rest), defs }; }
-  restore(z: State) { const { defs, ...rest } = z; const all = { ...this.s.defs, ...defs }; Object.assign(this.s, clone(rest)); this.s.defs = all; this.queue = []; this.touch(); }
+  restore(z: State) { const { defs, ...rest } = z; const all = { ...this.s.defs, ...defs }; this.s.later = []; this.s.fought = false; Object.assign(this.s, clone(rest)); this.s.defs = all; this.queue = []; this.touch(); }
 }
 
 const LANDTYPES = new Set(['plains', 'island', 'swamp', 'mountain', 'forest', 'equipment', 'aura', 'vehicle', 'gate', 'desert', 'cave', 'treasure', 'food', 'clue']);

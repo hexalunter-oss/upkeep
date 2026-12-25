@@ -1,3 +1,4 @@
+import { colorOf } from './text';
 import { Game, joinBodies, type Act, type Agent, type Ask, type Ctx } from './game';
 import { readCost, total } from './mana';
 import { STRATEGIES, quality, type Strategy } from './strategy';
@@ -98,6 +99,11 @@ function effect(g: Game, me: number, e: Eff, c: Ctx, S: Strategy): number {
     case 'counter': return 3;
     case 'proliferate': return g.bf(me).filter(x => g.i(x).ctr['+1/+1']).length * 1.3;
     case 'populate': return g.bf(me).some(x => g.i(x).token && g.isType(x, 'creature')) ? 2.5 : 0;
+    case 'later': return list(g, me, e.do, c, S) * 0.8;
+    case 'back': return 0.6;
+    case 'amass': case 'bolster': return 1.6 * amt(e.n) * (L.counters ?? 1);
+    case 'protect': return objs(e.o).reduce((s, x) => s - side(x) * 1.2, 0);
+    case 'tick': return -1;
     case 'blink': return objs(e.o).reduce((s, x) => s + (side(x) > 0 ? 0.2 : g.def(x).tags.includes('etb') ? 2.5 : 0), 0);
     case 'attach': return 0.5;
     case 'exilegy': return 0.3;
@@ -399,7 +405,12 @@ export function autoAnswer(g: Game, me: number, q: Ask): any {
       try { return list(g, me, q.body.do, c, strat(g, me)) > -0.5; } catch { return true; }
     }
     case 'mode': {
-      if (!q.list.length) return [0];
+      if (!q.list.length) {
+        // Naming a color: whichever one is pointed at us right now.
+        const at = q.labels.map(l => colorOf(l)); if (!at[0]) return [0];
+        const seen = [...g.opps(me).flatMap(o => g.creatures(o.id)), ...g.s.stack.filter(k => k.by !== me && k.card).flatMap(k => Array(9).fill(k.card!))].flatMap(x => g.def(x).colors);
+        return [at.map((c, i) => ({ i, n: seen.filter(x => x === c).length })).sort((a, b) => b.n - a.n)[0].i];
+      }
       const v = q.list.map((b, i) => ({ i, v: appraise(g, me, b, q.src).v })).sort((a, b) => b.v - a.v);
       return v.filter((x, k) => k < q.max && (k < q.min || x.v > 0)).map(x => x.i);
     }
@@ -441,7 +452,7 @@ export class Bot implements Agent {
     await this.spend(g, me, false);
     await this.lands(g, me);
     if (!g.s.attackDone) {
-      g.emit('combat', null, {}); await g.flush();
+      await g.startCombat();
       const a = planAttack(g, me);
       if (a.length) await g.attack(me, a);
     }

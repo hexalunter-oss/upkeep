@@ -117,3 +117,80 @@ describe('whole games', () => {
     expect(g.s.over).toBe(true); expect(g.alive().length).toBe(1);
   });
 });
+
+describe('more kinds of cards', () => {
+  const says = async (g: Game, p: number, d: CardDef, aim?: number) => { expect(d.left).toEqual([]); const id = put(g, p, d, 'hand'); await g.cast(p, id, { free: true, anytime: true, aim: aim ? g.ref(aim) : undefined }); return id; };
+  const body = (name: string, pt = '2/2', text = '') => card(name, '{1}{G}', 'Creature — Tester', text, pt);
+
+  it('notices being targeted', async () => {
+    const g = table(), h = put(g, 0, body('Hero', '1/1', 'Whenever you cast a spell that targets this creature, put a +1/+1 counter on this creature.'));
+    await says(g, 0, card('Cheer', '{G}', 'Instant', 'Target creature gets +1/+1 until end of turn.'), h);
+    expect(g.view(h).p).toBe(3);
+  });
+  it('triggers when a card is cycled', async () => {
+    const g = table(); lands(g, 0, 'G', 1); const c = put(g, 0, body('Wheel', '1/1', 'Cycling {G}\nWhen you cycle this card, you gain 3 life.'), 'hand'), n = g.P(0).hand.length;
+    expect(await g.activate(0, c, g.def(c).ab.findIndex(a => a.k === 'act'))).toBe(true); expect(g.P(0).life).toBe(23); expect(g.P(0).hand.length).toBe(n);
+  });
+  it('gives tokens their own abilities', async () => {
+    const g = table(); await says(g, 0, card('Spawner', '{2}', 'Sorcery', 'Create two 0/1 colorless Eldrazi Spawn creature tokens. They have "Sacrifice this token: Add {C}."'));
+    const [t] = g.bf(0).filter(x => g.i(x).token); expect(g.def(t).ab.some(a => a.k === 'act' && a.mana)).toBe(true);
+  });
+  it('waits for the next end step', async () => {
+    const g = table(), a = put(g, 0, body('Blinker')); g.s.phase = 'untap';
+    await says(g, 0, card('Slip Away', '{W}', 'Instant', 'Exile target creature you control. Return that card to the battlefield under its owner’s control at the beginning of the next end step.'.replace('’', "'")), a);
+    expect(g.i(a).zone).toBe('exile'); await g.turn(); expect(g.i(a).zone).toBe('bf');
+  });
+  it('forgets delayed effects when undone', async () => {
+    const g = table(), a = put(g, 0, body('Blinker')), z = g.snapshot();
+    await says(g, 0, card('Slip Away', '{W}', 'Instant', "Exile target creature you control. Return that card to the battlefield under its owner's control at the beginning of the next end step."), a);
+    expect(g.s.later?.length).toBe(1); g.restore(z); expect(g.s.later).toEqual([]);
+  });
+  it('lets the owner of a destroyed permanent fetch a land', async () => {
+    const g = table(), foe = put(g, 1, body('Lump')); g.P(1).lib.forEach(x => { g.s.defs[g.i(x).def].supers = ['basic']; }); const n = g.bf(1).length;
+    await says(g, 0, card('Exchange', '{W}', 'Instant', 'Destroy target creature. Its controller may search their library for a basic land card, put it onto the battlefield tapped, then shuffle.'), foe);
+    expect(g.i(foe).zone).toBe('gy'); expect(g.bf(1).length).toBe(n); expect(g.bf(1).some(x => g.i(x).tapped)).toBe(true);
+  });
+  it('copies storm spells', async () => {
+    const g = table(); for (const k of [1, 2]) await says(g, 0, card(`Small ${k}`, '{U}', 'Sorcery', 'You gain 1 life.'));
+    await says(g, 0, card('Tempest', '{1}{R}', 'Sorcery', 'Each opponent loses 1 life.\nStorm')); expect(g.P(1).life).toBe(17);
+  });
+  it('takes control only while the aura stays', async () => {
+    const g = table(), foe = put(g, 1, body('Lump')), a = await says(g, 0, card('Leash', '{2}{U}{U}', 'Enchantment — Aura', 'Enchant creature\nYou control enchanted creature.'), foe);
+    expect(g.i(foe).ctrl).toBe(0); g.move(a, 'gy'); expect(g.i(foe).ctrl).toBe(1);
+  });
+  it('asks for echo once', async () => {
+    const g = table(), c = put(g, 0, body('Loud', '3/3', 'Echo {4}{G}')); g.s.phase = 'untap'; g.P(0).turns = 1; g.i(c).came = 1;
+    await g.turn(); expect(g.i(c).zone).toBe('gy');
+  });
+  it('makes affinity and delve cheaper', () => {
+    const g = table(); put(g, 0, card('Gear', '{1}', 'Artifact')); const a = put(g, 0, card('Golem', '{4}', 'Artifact Creature — Tester', 'Affinity for artifacts', '4/4'), 'hand'); expect(g.price(0, a).generic).toBe(3);
+    lands(g, 0, 'B', 1); const d = put(g, 0, card('Digger', '{3}{B}', 'Creature — Tester', 'Delve', '4/4'), 'hand'); expect(g.whyNot(0, d)).not.toBeNull();
+    for (let k = 0; k < 3; k++) g.move(put(g, 0, body(`Dead ${k}`)), 'gy'); expect(g.whyNot(0, d)).toBeNull();
+  });
+  it('begins combat even when nobody attacks', async () => {
+    const g = table(); put(g, 0, card('Drummer', '{2}', 'Enchantment', 'At the beginning of combat on your turn, you gain 1 life.')); g.s.phase = 'untap'; await g.turn(); expect(g.P(0).life).toBe(21);
+  });
+  it('builds an army, and grows the smallest creature', async () => {
+    const g = table(); await says(g, 0, card('March', '{B}', 'Sorcery', 'Amass Zombies 2.')); await says(g, 0, card('March On', '{B}', 'Sorcery', 'Amass Zombies 1.'));
+    const [army] = g.creatures(0); expect(g.creatures(0).length).toBe(1); expect(g.view(army).p).toBe(3);
+    const s = put(g, 0, body('Small', '1/1')); await says(g, 0, card('Rally', '{W}', 'Sorcery', 'Bolster 2.')); expect(g.view(s).p).toBe(3);
+  });
+  it('protects from a chosen color', async () => {
+    const g = table(), a = put(g, 0, body('Pal')); await says(g, 0, card('Shelter', '{W}', 'Instant', 'Target creature you control gains protection from the color of your choice until end of turn.'), a);
+    expect([...g.view(a).kw].some(k => k.startsWith('protection from '))).toBe(true);
+  });
+  it('only makes conditional mana when the condition holds', () => {
+    const g = table(); lands(g, 0, 'G', 1); put(g, 0, card('False Temple', '', 'Land', '{T}: Add {C}{C}. Activate only if you control three or more lands.')); expect(g.ready(0)).toBe(1); lands(g, 0, 'G', 1); expect(g.ready(0)).toBe(4);
+  });
+  it('brings back a creature its aura was watching', () => {
+    const c = card('Vow', '{W}', 'Enchantment — Aura', "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under its owner's control."); expect(c.left).toEqual([]);
+    const g = table(), a = put(g, 0, body('Pal')), v = put(g, 0, c); g.i(v).attached = a; g.move(a, 'gy'); return g.flush().then(() => expect(g.i(a).zone).toBe('bf'));
+  });
+  it('won’t pretend to hand out keywords it can’t run', () => {
+    expect(card('Plague', '{1}{B}', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has infect.').left.length).toBe(1);
+    expect(card('Shelf', '{1}{G}', 'Creature — Tester', '{T}: Return target Saga card from your graveyard to your hand.', '1/1').left.length).toBe(1);
+  });
+  it('knows when an attacker got through', async () => {
+    const g = table(), a = put(g, 0, body('Sneak', '1/1', "Whenever this creature attacks and isn't blocked, it gets +2/+0 until end of turn.")); await g.attack(0, [{ id: a, at: 1 }]); expect(g.P(1).life).toBe(17);
+  });
+});

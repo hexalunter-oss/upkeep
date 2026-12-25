@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "cards": "tsx scripts/cards.mts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -17,15 +17,24 @@ const LONG: Record<string, (n: number) => string> = {
   afterlife: n => `When ~ dies, create ${n} 1/1 white and black Spirit creature tokens with flying.`,
   bushido: n => `Whenever ~ blocks or becomes blocked, it gets +${n}/+${n} until end of turn.`,
   fabricate: n => `When ~ enters, choose one —\n• Put ${n} +1/+1 counters on ~.\n• Create ${n} 1/1 colorless Servo artifact creature tokens.`,
+  soulshift: n => `When ~ dies, you may return target Spirit card with mana value ${n} or less from your graveyard to your hand.`,
+  bloodthirst: n => `~ enters with ${n} +1/+1 counters on it if an opponent lost life this turn.`,
+  afflict: n => `Whenever ~ becomes blocked, defending player loses ${n} life.`,
+  frenzy: n => `Whenever ~ attacks and isn't blocked, it gets +${n}/+0 until end of turn.`,
+  flanking: () => 'Whenever ~ becomes blocked by a creature, that creature gets -1/-1 until end of turn.',
+  'battle cry': () => 'Whenever ~ attacks, other attacking creatures you control get +1/+0 until end of turn.',
+  riot: () => 'When ~ enters, choose one —\n• Put a +1/+1 counter on ~.\n• ~ gains haste.',
+  'living weapon': () => 'When ~ enters, create a 0/0 black Phyrexian Germ creature token, then attach ~ to it.',
+  'for mirrodin!': () => 'When ~ enters, create a 2/2 red Rebel creature token, then attach ~ to it.',
   extort: () => 'Whenever you cast a spell, you may pay {W/B}. If you do, each opponent loses 1 life and you gain 1 life.',
 };
 const RUNS = new Set(['flying', 'reach', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'first strike', 'double strike', 'menace', 'hexproof', 'shroud',
   'indestructible', 'defender', 'flash', 'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'persist', 'undying', 'changeling', 'devoid', 'wither', 'cascade', 'partner', 'convoke',
-  'islandwalk', 'swampwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'ward', 'crew', ...Object.keys(LONG)]);
+  'islandwalk', 'swampwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'ward', 'crew', 'storm', 'delve', 'improvise', 'renown', 'vanishing', 'fading', ...Object.keys(LONG)]);
 
 export function makeDef(a: {
   id: string; name: string; mana: string; cmc: number; type: string; text: string; power?: string; tough?: string; loyalty?: string;
-  colors: Color[]; ci: Color[]; rarity?: string; rank?: number; img?: string; imgSmall?: string; art?: string; artist?: string; uri?: string; token?: boolean;
+  colors: Color[]; ci: Color[]; rarity?: string; rank?: number; img?: string; imgSmall?: string; imgBig?: string; uri?: string; token?: boolean;
 }): CardDef {
   const [front, back = ''] = a.type.split(' — ');
   const words = front.toLowerCase().split(/\s+/);
@@ -34,16 +43,21 @@ export function makeDef(a: {
   const p = parseCard(a.name, a.type, a.text);
   const left = [...p.left];
   for (const k of p.kw) {
+    // Shorthand whose wording needs an action no sentence spells out.
+    if (k === 'renown') p.ab.push({ k: 'trig', on: [{ e: 'hits', self: true }], cond: undefined, text: `Renown ${p.kwN[k]}`, targets: [], do: [{ op: 'if', c: { c: 'monstrous' }, not: true, do: [{ op: 'ctr', o: { k: 'self' }, kind: '+1/+1', n: p.kwN[k] }, { op: 'monstrous' }] }] });
+    if (k === 'vanishing' || k === 'fading') { const c = k === 'fading' ? 'fade' : 'time'; p.ab.push({ k: 'static', s: 'etbCounters', n: p.kwN[k], counter: c }, { k: 'trig', on: [{ e: 'upkeep', who: 'you' }], text: `${k[0].toUpperCase() + k.slice(1)} ${p.kwN[k]}`, targets: [], do: [{ op: 'tick', c }] }); }
     if (LONG[k]) p.ab.push(...parseCard(a.name, a.type, LONG[k](p.kwN[k] ?? 1)).ab);
     else if (!RUNS.has(k) && !k.startsWith('protection')) left.push(k);
   }
   if (types.includes('planeswalker') || types.includes('battle')) left.push('Loyalty and defense abilities');
   if (a.power && !/^-?\d+$/.test(a.power) && !p.ab.some(x => x.k === 'static' && x.s === 'cda')) left.push('Variable power');
   if (/\/P\}/.test(a.mana)) left.push('Phyrexian mana');
+  // Cards about things this game leaves out would run, but never do anything.
+  if (/\bSagas?\b|(?<!or )(?<!and )\bplaneswalkers? (cards?|spells?|you control)\b/.test(a.text)) left.push('Sagas and planeswalkers');
   const d: CardDef = {
     id: a.id, name: a.name, mana: a.mana, cmc: a.cmc, type: a.type, types, subs: back.toLowerCase().split(/\s+/).filter(Boolean), supers,
     text: a.text, power: a.power, tough: a.tough, loyalty: a.loyalty, colors: a.colors, ci: a.ci, kw: p.kw, kwN: p.kwN,
-    rarity: a.rarity ?? 'common', rank: a.rank ?? 99999, img: a.img ?? '', imgSmall: a.imgSmall ?? '', art: a.art ?? '', artist: a.artist ?? '', uri: a.uri ?? '',
+    rarity: a.rarity ?? 'common', rank: a.rank ?? 99999, img: a.img ?? '', imgSmall: a.imgSmall ?? '', imgBig: a.imgBig ?? '', uri: a.uri ?? '',
     ab: p.ab, left, tags: [], token: a.token,
   };
   d.tags = tagsOf(d);
@@ -57,7 +71,8 @@ export function fromApi(c: ApiCard): CardDef {
     id: c.id, name: f && !c.image_uris ? f.name : c.name, mana: c.mana_cost ?? f?.mana_cost ?? '', cmc: c.cmc ?? 0, type: (f?.type_line ?? c.type_line ?? '').split(' // ')[0],
     text: c.oracle_text ?? f?.oracle_text ?? '', power: c.power ?? f?.power, tough: c.toughness ?? f?.toughness, loyalty: c.loyalty,
     colors: (c.colors ?? f?.colors ?? []) as Color[], ci: (c.color_identity ?? []) as Color[], rarity: c.rarity, rank: c.edhrec_rank,
-    img: img.normal, imgSmall: img.small, art: img.art_crop, artist: c.artist ?? f?.artist, uri: c.scryfall_uri,
+    // The older JPEG sizes go away on January 1, 2027, except the one now called "jpeg".
+    img: img.grid ?? img.jpeg ?? img.normal, imgSmall: img.thumb, imgBig: img.display, uri: c.scryfall_uri,
   });
   if (c.card_faces && c.card_faces.length > 1) d.left.push('Other side of this card');
   return d;
@@ -66,7 +81,7 @@ export function fromApi(c: ApiCard): CardDef {
 export function tokenDef(t: TokenSpec): CardDef {
   const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
   const text = [t.kw.map(cap).join(', '), t.text ?? ''].filter(Boolean).join('\n');
-  const key = `tok:${t.name}:${t.p ?? ''}/${t.t ?? ''}:${t.colors.join('')}:${t.kw.join(',')}:${t.types.join(' ')}`;
+  const key = `tok:${t.name}:${t.p ?? ''}/${t.t ?? ''}:${t.colors.join('')}:${t.kw.join(',')}:${t.types.join(' ')}:${t.text ?? ''}`;
   return makeDef({
     id: key, name: t.name, mana: '', cmc: 0, type: `${t.types.map(cap).join(' ')} — ${t.subs.map(cap).join(' ')}`, text,
     power: t.p?.toString(), tough: t.t?.toString(), colors: t.colors, ci: t.colors, token: true,
@@ -143,6 +158,7 @@ function tagsOf(d: CardDef): string[] {
     if (a.k === 'static' && a.s === 'pump' && a.on === 'attached' && (a.np || a.cant?.length)) t.add('removal');
     if (a.k === 'static' && a.s === 'cost' && a.on !== 'self') t.add('ramp');
     if (a.k === 'static' && a.s === 'extraLand') t.add('ramp');
+    if (a.k === 'static' && a.s === 'steal') t.add('removal');
   }
   return [...t];
 }

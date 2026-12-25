@@ -35,6 +35,8 @@ export function noun(src: string): { f: Filter; rest: string; kind: 'perm' | 'ca
   let s = src.trim();
   const f: Filter = { any: [] };
   if (/^[Cc]ommander creatures? you (own|control)/.test(s)) return { f: { any: [{ types: ['creature'] }], ctrl: 'you', cmdr: true }, rest: s.replace(/^\w+ \w+ you \w+ ?/, ''), kind: 'perm' };
+  const hist = s.match(/^historic (spell|permanent|card)s?(?=$|[\s.,])/);
+  if (hist) return { f: { any: [{ types: ['artifact'] }, { supers: ['legendary'] }, { subs: ['saga'] }], ctrl: /^\S+ \S+ you control/.test(s) ? 'you' : undefined }, rest: s.slice(hist[0].length).replace(/^ you control/, '').trim(), kind: hist[1] === 'permanent' ? 'perm' : hist[1] as 'card' };
   if (/^attacking or blocking /.test(s)) { f.combat = true; s = s.slice(22); }
   let cur: Atom = {};
   let kind: 'perm' | 'card' | 'spell' = 'perm';

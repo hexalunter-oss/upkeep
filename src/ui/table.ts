@@ -6,8 +6,8 @@ import { newGame, openingHand, type Seat } from '../engine/setup';
 import { tokenDef } from '../engine/cards';
 import type { CardDef } from '../engine/types';
 
-export interface Prefs { pace: 'calm' | 'normal' | 'quick'; stops: 'smart' | 'never' | 'always'; autoMay: boolean }
-export const PREFS: Prefs = { pace: 'normal', stops: 'smart', autoMay: true };
+export interface Prefs { pace: 'calm' | 'normal' | 'quick'; stops: 'smart' | 'never' | 'always'; autoMay: boolean; nudge: boolean }
+export const PREFS: Prefs = { pace: 'normal', stops: 'smart', autoMay: true, nudge: true };
 try { Object.assign(PREFS, JSON.parse(localStorage.getItem('upkeep.prefs') ?? '{}')); } catch { /* private mode */ }
 export function setPrefs(p: Partial<Prefs>) { Object.assign(PREFS, p); try { localStorage.setItem('upkeep.prefs', JSON.stringify(PREFS)); } catch { /* private mode */ } }
 
@@ -141,10 +141,25 @@ export class Table implements Agent {
     this.bump();
   }
   get ready() { return this.myTurn && !this.g.s.attackDone ? this.g.creatures(ME).filter(x => this.g.canAttack(x)) : []; }
+  /** Abilities on your side you could use right now, mana abilities aside. Tapping ones are the easiest to forget. */
+  get usable(): Map<number, { n: number; tap: boolean; mana?: string }> {
+    const out = new Map<number, { n: number; tap: boolean; mana?: string }>(), g = this.g;
+    if (!this.free || !(this.myTurn || this.prompt?.t === 'window')) return out;
+    for (const id of g.bf(ME)) g.def(id).ab.forEach((a, n) => {
+      if (a.k !== 'act' || a.mana || a.from || (a.equip && g.i(id).attached) || g.whyNotAct(ME, id, n)) return;
+      const was = out.get(id), tap = !!a.cost.tap; if (!was || (tap && !was.tap)) out.set(id, { n, tap, mana: a.cost.mana });
+    });
+    return out;
+  }
+  /** A land you could still play this turn. */
+  get landLeft() { return this.myTurn && this.free && this.g.P(ME).hand.some(h => this.g.def(h).types.includes('land') && !this.g.whyNot(ME, h)); }
+  /** What would be tapped to play a card, so it can be shown first. */
+  payFor(id: number): number[] { const g = this.g; if (g.whyNot(ME, id) || g.def(id).types.includes('land')) return []; return g.plan(ME, g.price(ME, id))?.use.map(u => u.src.id) ?? []; }
+  concede() { this.hand(g => { g.P(ME).life = 0; }, 'You concede'); }
   attackAll() { for (const x of this.ready) if (this.g.view(x).p > 0) this.attack.set(x, this.aimAt); this.bump(); }
   strike() {
     const decl = [...this.attack].map(([id, at]) => ({ id, at })); this.attack.clear();
-    void this.act(async () => { this.g.emit('combat', null, {}); await this.g.flush(); await this.g.attack(ME, decl); });
+    void this.act(async () => { await this.g.startCombat(); await this.g.attack(ME, decl.filter(d => this.g.canAttack(d.id))); });
   }
   end() { if (this.myTurn && this.free) this.endTurn?.(); }
 

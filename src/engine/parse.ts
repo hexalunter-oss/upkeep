@@ -4,9 +4,13 @@ import { colorOf, countOf, N, noun, num, sing, valueOf } from './text';
 export const KEYWORDS = ['flying', 'reach', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'first strike', 'double strike', 'menace',
   'hexproof', 'shroud', 'indestructible', 'defender', 'flash', 'prowess', 'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'exalted', 'persist', 'undying',
   'changeling', 'devoid', 'infect', 'wither', 'battle cry', 'cascade', 'extort', 'melee', 'partner', 'training', 'mentor', 'riot', 'unleash', 'ingest', 'myriad',
-  'islandwalk', 'swampwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'evolve', 'convoke', 'improvise', 'split second'];
-const KWN = ['ward', 'toxic', 'annihilator', 'bushido', 'afterlife', 'fabricate', 'rampage', 'poisonous', 'modular', 'renown', 'dredge', 'mobilize', 'crew'];
+  'islandwalk', 'swampwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'evolve', 'convoke', 'improvise', 'split second', 'storm', 'delve', 'flanking', 'living weapon', 'for mirrodin!'];
+const KWN = ['ward', 'toxic', 'annihilator', 'bushido', 'afterlife', 'fabricate', 'rampage', 'poisonous', 'modular', 'renown', 'dredge', 'mobilize', 'crew', 'soulshift', 'bloodthirst', 'afflict', 'frenzy', 'vanishing', 'fading'];
 const KWSET = new Set(KEYWORDS);
+
+/** Keywords that only work when printed on the card, so handing them out can't be done automatically. */
+const OWN = new Set(['infect', 'battle cry', 'cascade', 'extort', 'melee', 'partner', 'training', 'mentor', 'riot', 'unleash', 'ingest', 'myriad', 'evolve', 'convoke', 'improvise', 'split second', 'storm', 'delve', 'flanking', 'living weapon', 'for mirrodin!', 'prowess', 'exalted', 'undying', 'persist', 'changeling', 'devoid']);
+const given = (s: string) => { const k = kwList(s); return k?.some(x => OWN.has(x)) ? null : k; };
 
 class Ctx {
   targets: TargetSpec[] = [];
@@ -136,7 +140,7 @@ function pump(s: string, o: Sel, c: Ctx): Eff[] | null {
     r = r.slice(m[0].length).trim(); hit = true;
   }
   const g = r.match(/^(?:and )?(?:gains?|has|have) ([a-z ,]+?)(?= until end of turn|$|\.| for each)/);
-  if (g) { const k = kwList(g[1]); if (!k) return null; kw = k; r = r.slice(g[0].length).trim(); hit = true; }
+  if (g) { const k = given(g[1]); if (!k) return null; kw = k; r = r.slice(g[0].length).trim(); hit = true; }
   if (!hit) return null;
   if (!m && !r && o.k !== 'self') return [{ op: 'pump', o, p, t, kw, forever: true }];
   if (!/^until end of turn/.test(r)) return null;
@@ -241,7 +245,7 @@ export function manaOpts(s: string): { opts: string[]; n: Amount } | null {
 
 const VERB3: Record<string, string> = { draws: 'draw', discards: 'discard', loses: 'lose', gains: 'gain', creates: 'create', mills: 'mill', sacrifices: 'sacrifice', gets: 'get', puts: 'put', exiles: 'exile', shuffles: 'shuffle', reveals: 'reveal' };
 
-const FUNC = /^(?!X\b)([A-Z][a-z]*)\b(?<=^(?:Target|Each|All|Other|Creatures?|Attacking|Another|Up|You|Your|If|It|Its|They|That|Those|Them|Any|The|Until|Draw|Discard|Gain|Lose|Create|Put|Destroy|Exile|Return|Tap|Untap|Mill|Scry|Surveil|Sacrifice|Search|Shuffle|Investigate|Proliferate|Populate|Counter|Add|Attach|Goad|Detain|Equipped|Enchanted|Defending|Prevent|Look|Play|Regenerate|Adapt|Monstrosity|Nonland))/;
+const FUNC = /^(?!X\b)([A-Z][a-z]*)\b(?<=^(?:Amass|Bolster|Support|Prevent|Regenerate|Target|Each|All|Other|Creatures?|Attacking|Another|Up|You|Your|If|It|Its|They|That|Those|Them|Any|The|Until|Draw|Discard|Gain|Lose|Create|Put|Destroy|Exile|Return|Tap|Untap|Mill|Scry|Surveil|Sacrifice|Search|Shuffle|Investigate|Proliferate|Populate|Counter|Add|Attach|Goad|Detain|Equipped|Enchanted|Defending|Prevent|Look|Play|Regenerate|Adapt|Monstrosity|Nonland))/;
 
 /** One clause → effects, or null when it isn't understood. */
 function clause(src: string, c: Ctx): Eff[] | null {
@@ -262,11 +266,21 @@ function clause(src: string, c: Ctx): Eff[] | null {
     const d = effects(inner, c);
     return d ? [{ op: 'may', do: d }] : null;
   }
-  if ((m = s.match(/^target (player|opponent) reveals their hand\. You choose (?:a|an) (.+?) from it\. That player discards that card$/))) {
-    const n = noun(m[2]); if (!n || n.rest || n.kind !== 'card') return null;
+  if ((m = s.match(/^(destroy .+?)\. (?:It|They) can['’]t be regenerated$/))) { const d = effects(m[1], c); d?.forEach(e => { if (e.op === 'destroy') e.hard = true; }); return d; }
+  // Something that waits for the next end step or upkeep.
+  if ((m = s.match(/^(.+?),? at the beginning of the next (end step|turn['’]s upkeep|upkeep)$/)) && !/\. /.test(m[1])) { const d = clause(m[1], c); return d ? [{ op: 'later', at: m[2] === 'end step' ? 'end' : 'upkeep', do: d }] : null; }
+  // Tokens with an ability of their own.
+  if ((m = s.match(/^(create [^"]+? creature tokens?(?: with [a-z ,]+?)?)(?: with|,? and|\. (?:It has|They have)) "([^"]+)"$/))) {
+    const d = effects(m[1], c), t = d?.find(e => e.op === 'token');
+    if (!d || t?.op !== 'token' || parseCard(t.tok.name, 'Creature', m[2]).left.length) return null;
+    t.tok = { ...t.tok, text: m[2] };
+    return d;
+  }
+  if ((m = s.match(/^target (player|opponent) reveals their hand[.,] [Yy]ou choose (?:a|an) (.+?) from it( with mana value \d+ or (?:greater|less))?(\. That player discards that card|(?:\.| and) [Ee]xile (?:that card|it))$/))) {
+    const n = noun(m[2] + (m[3] ?? '')); if (!n || n.rest || n.kind !== 'card') return null;
     c.targets.push({ what: 'player', who: 'opp', min: 1, max: 1 });
     c.that = { t: c.targets.length - 1 };
-    return [{ op: 'seize', f: n.f, who: c.that }];
+    return [{ op: 'seize', f: n.f, who: c.that, exile: /xile/.test(m[4]) }];
   }
   if (!/would die this turn, exile it instead/.test(s) && (m = s.match(/^if (.+?), (.+)$/))) {
     if (!/ instead$| instead /.test(m[2])) {
@@ -279,9 +293,9 @@ function clause(src: string, c: Ctx): Eff[] | null {
     const k = cond(m[2]);
     if (k) { const d = clause(m[1], c); if (d) return [{ op: 'if', c: k, do: d }]; }
   }
-  if ((m = s.match(/^(.+) unless (that player|its controller|they|that spell's controller) pays? ((?:\{[^}]+\})+)$/)) && !/^counter/.test(s)) {
+  if ((m = s.match(/^(.+) unless (that player|its controller|they|that spell's controller|you) pays? ((?:\{[^}]+\})+)$/)) && !/^counter/.test(s)) {
     const d = clause(m[1], c);
-    return d ? [{ op: 'unlesspay', mana: m[3], who: c.that, do: d }] : null;
+    return d ? [{ op: 'unlesspay', mana: m[3], who: m[2] === 'you' ? 'you' : c.that, do: d }] : null;
   }
 
   // Mana
@@ -371,6 +385,7 @@ function clause(src: string, c: Ctx): Eff[] | null {
     const a = withTail(n, m[3].trim());
     return a === null ? null : [{ op: 'life', n: a, who: actor, lose: m[1] === 'lose' }];
   }
+  if (/^gain life equal to the life lost this way$/.test(v)) return [{ op: 'life', n: { k: 'that' }, who: actor }];
   if ((m = v.match(/^(gain|lose) life equal to (.+)$/))) { const a = valueOf(m[2]); return a ? [{ op: 'life', n: a, who: actor, lose: m[1] === 'lose' }] : null; }
   if ((m = v.match(new RegExp(`^mill ${AM} cards?$`)))) return [{ op: 'mill', n: amt(m[1])!, who: actor }];
   if ((m = v.match(new RegExp(`^sacrifice ${AM} (.+?)(?: of (?:their|your) choice)?$`)))) {
@@ -386,6 +401,7 @@ function clause(src: string, c: Ctx): Eff[] | null {
     c.it = { k: 'it' };
     return [{ op: 'token', n: a, tok: t.tok, who: actor, tapped: t.tapped, attacking: t.attacking }];
   }
+  if (pl && (m = v.match(/^(?:NO )?search (?:their|your) library for a basic land card, put it onto the battlefield( tapped)?, then shuffle$/))) return [{ op: 'search', who: actor, f: { any: [{ types: ['land'], supers: ['basic'] }] }, n: 1, dest: 'bf', tapped: !!m[1] }];
   if (pl && pl.w !== 'you') {
     if (/^exile (their|his or her) graveyard$/.test(v)) return [{ op: 'exilegy', who: actor }];
     return null;
@@ -396,6 +412,11 @@ function clause(src: string, c: Ctx): Eff[] | null {
   if ((m = v.match(/^regenerate (.+)$/))) { const o = obj(m[1], c); return o && !o.rest ? [{ op: 'regen', o: o.o }] : null; }
   if ((m = v.match(new RegExp(`^look at the top ${N} cards of your library, then put them back in any order$`)))) return [{ op: 'toplook', n: num(m[1]) }];
   if ((m = v.match(new RegExp(`^(scry|surveil) ${AM}$`)))) return [{ op: m[1] as 'scry', n: amt(m[2])! }];
+  if ((m = v.match(new RegExp(`^amass (?:([A-Z]\\w+) )?${AM}$`)))) return [{ op: 'amass', n: amt(m[2])!, sub: sing(m[1] ?? 'Zombies') }];
+  if ((m = v.match(new RegExp(`^bolster ${AM}$`)))) return [{ op: 'bolster', n: amt(m[1])! }];
+  if ((m = v.match(new RegExp(`^support ${N}$`)))) { c.targets.push({ what: 'obj', f: { any: [{ types: ['creature'] }] }, min: 0, max: num(m[1]), other: c.perm }); return [{ op: 'ctr', o: { k: 'target', i: c.targets.length - 1 }, kind: '+1/+1', n: 1 }]; }
+  if (/^return (it|that card|them|those cards|the exiled cards?) to the battlefield under (its owner['’]s|their owners?['’]s?) control$/.test(v)) return [{ op: 'back', o: { k: 'it' } }];
+  if ((m = v.match(/^shuffle (~|it) into its owner['’]s library$/))) return [{ op: 'shufflein', o: m[1] === '~' ? { k: 'self' } : c.it }];
   if (/^investigate$/.test(v)) return [{ op: 'investigate' }];
   if (/^proliferate$/.test(v)) return [{ op: 'proliferate' }];
   if (/^populate$/.test(v)) return [{ op: 'populate' }];
@@ -417,7 +438,13 @@ function clause(src: string, c: Ctx): Eff[] | null {
   if ((m = v.match(/^search your library for (?:a|an) (.+?),? (?:reveal (?:it|that card), )?(?:then )?shuffle and put (?:it|that card|the card) on top$/))) {
     const n = noun(m[1]); return n && !n.rest ? [{ op: 'search', f: n.f, n: 1, dest: 'top' }] : null;
   }
-  if ((m = v.match(new RegExp(`^look at the top ${N} cards of your library\\. (You may reveal|Put) (?:${N} of (?:them|those cards)|(?:a|an) (.+?) from among them)(?: and put it)? into your hand(?:\\. Put| and) the (?:rest|other|others) (?:on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)$`)))) {
+  if ((m = v.match(new RegExp(`^reveal the top ${N} cards of your library\\. Put all (.+?) revealed this way into your hand and the rest (on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)$`)))) {
+    const n = noun(m[2]); return n && !n.rest ? [{ op: 'look', n: num(m[1]), take: 99, all: true, f: n.f, rest: /graveyard$/.test(m[3]) ? 'gy' : 'bottom' }] : null;
+  }
+  if ((m = v.match(new RegExp(`^(?:look at|reveal) the top ${N} cards of your library\\. (?:You may put|Put) (?:a|an|up to ${N}) (.+?) from among them onto the battlefield( tapped)?(?:\\. Put| and) the rest (on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)$`)))) {
+    const n = noun(m[3]); return n && !n.rest ? [{ op: 'look', n: num(m[1]), take: num(m[2] ?? 'a'), dest: 'bf', tapped: !!m[4], f: n.f, rest: /graveyard$/.test(m[5]) ? 'gy' : 'bottom' }] : null;
+  }
+  if ((m = v.match(new RegExp(`^(?:look at|reveal) the top ${N} cards of your library(?:\\. |, then )(You may reveal|You may put|[Pp]ut) (?:${N} of (?:them|those cards)|(?:a|an) (.+?) from among them)(?: and put it)? into your hand(?:\\. (?:Then )?[Pp]ut| and) the (?:rest|other|others) (?:on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)$`)))) {
     let f: Filter | undefined;
     if (m[4]) { const n = noun(m[4]); if (!n || n.rest) return null; f = n.f; }
     return [{ op: 'look', n: num(m[1]), take: num(m[3] ?? 'a'), f, rest: /graveyard$/.test(v) ? 'gy' : 'bottom' }];
@@ -446,7 +473,7 @@ function clause(src: string, c: Ctx): Eff[] | null {
 
   // Permanents
   if ((m = v.match(/^(destroy|exile|tap|untap|sacrifice|goad|detain) (.+)$/))) {
-    if (m[1] === 'sacrifice' && !/^(~|it)$/.test(m[2])) return null;
+    if (m[1] === 'sacrifice' && !/^(~|it|them|the token|that (creature|token|permanent)|those (creatures|tokens))$/.test(m[2])) return null;
     const both = m[2].match(/^(target .+?) and (target .+)$/);
     if (both && m[1] !== 'sacrifice') {
       const a = obj(both[1], c), b = a && !a.rest ? obj(both[2], c) : null;
@@ -462,7 +489,8 @@ function clause(src: string, c: Ctx): Eff[] | null {
     return [{ op, o: o.o }];
   }
   if ((m = v.match(/^gain control of (.+?)( until end of turn)?$/))) { const o = obj(m[1], c); return o && !o.rest ? [{ op: 'control', o: o.o, eot: !!m[2] }] : null; }
-  if ((m = v.match(new RegExp(`^put ${AM} (\\+1/\\+1|-1/-1|charge|loyalty|stun|quest|time|shield|indestructible|flying|storage|oil|study|page|verse|age) counters? on (.+)$`)))) {
+  if ((m = v.match(new RegExp(`^put ${AM} (\\+1/\\+1|-1/-1|[a-z]+) counters? on (.+)$`)))) {
+    if (/^(finality|level|poison|energy|rad|experience|strike)$/.test(m[2])) return null;
     const n = amt(m[1]); if (n === null) return null;
     const o = obj(m[3], c); if (!o) return null;
     const a = withTail(n, o.rest);
@@ -482,9 +510,10 @@ function clause(src: string, c: Ctx): Eff[] | null {
   if (o && o.rest) {
     const p = pump(o.rest, o.o, c); if (p) return p;
     if ((m = v.match(/ (each )?(gets? .+|gains? .+) until end of turn$/)) && m[1]) return pump(m[2] + ' until end of turn', o.o, c);
+    if (/^gains? protection from the color of your choice until end of turn$/.test(o.rest)) return [{ op: 'protect', o: o.o }];
     if (/^can['’]t block this turn$/.test(o.rest)) return [{ op: 'noblock', o: o.o }];
     if (/^can['’]t be blocked this turn$/.test(o.rest)) return [{ op: 'pump', o: o.o, p: 0, t: 0, kw: ['unblockable'] }];
-    if (/^doesn['’]t untap during (its controller['’]s|their controllers['’]) next untap step$/.test(o.rest)) return [{ op: 'stun', o: o.o }];
+    if (/^doesn['’]t untap during (its controller['’]s|their controllers?['’]s?|your) next untap step$/.test(o.rest)) return [{ op: 'stun', o: o.o }];
     if (/^explores?$/.test(o.rest)) return [{ op: 'explore' }];
     if (/^connives?$/.test(o.rest)) return [{ op: 'draw', n: 1, who: 'you' }, { op: 'discard', n: 1, who: 'you' }];
   }
@@ -535,7 +564,7 @@ function body(s: string, perm: boolean, it?: Sel, that?: Who): Body | null {
   return e ? { targets: c.targets, do: e } : null;
 }
 
-function event(s: string): { on: Event[]; it?: Sel; that?: Who; once?: boolean } | null {
+export function event(s: string): { on: Event[]; it?: Sel; that?: Who; once?: boolean } | null {
   s = s.trim();
   let m: RegExpMatchArray | null;
   const isSelf = (x: string) => x === '~';
@@ -549,6 +578,22 @@ function event(s: string): { on: Event[]; it?: Sel; that?: Who; once?: boolean }
     };
     return { on: e[m[2]], it: { k: 'self' }, that: 'defender' };
   }
+  if ((m = s.match(/^(you cast a spell that targets ~|~ becomes the target of (?:a|an instant or sorcery) spell(?: or ability)?( you control| an opponent controls)?)$/))) {
+    const mine = s.startsWith('you'); return { on: [{ e: 'targeted', by: mine || m[2] === ' you control' ? 'you' : m[2] ? 'opp' : 'any', spell: !/ability/.test(s) }], it: { k: 'self' } };
+  }
+  if (/^you cycle ~$/.test(s)) return { on: [{ e: 'cycle' }], it: { k: 'self' } };
+  if (/^you cycle a card$/.test(s)) return { on: [{ e: 'cycle', any: true }] };
+  if (/^you cycle or discard a card$/.test(s)) return { on: [{ e: 'discard', who: 'you' }] };
+  if (/^(enchanted|equipped) creature dies$/.test(s)) return { on: [{ e: 'dies', attached: true }], it: { k: 'it' }, that: 'that' };
+  if (/^~ attacks and isn['’]t blocked$/.test(s)) return { on: [{ e: 'unblocked', self: true }], it: { k: 'self' }, that: 'defender' };
+  if (/^~ becomes untapped$/.test(s)) return { on: [{ e: 'untapped', self: true }], it: { k: 'self' } };
+  if (/^~ becomes monstrous$/.test(s)) return { on: [{ e: 'monstrous', self: true }], it: { k: 'self' } };
+  if (/^~ deals combat damage to a creature$/.test(s)) return { on: [{ e: 'hitc', self: true }], it: { k: 'it' } };
+  if (/^~ blocks a creature$/.test(s)) return { on: [{ e: 'blkc', self: true }], it: { k: 'it' } };
+  if (/^~ becomes blocked by a creature$/.test(s)) return { on: [{ e: 'blkdc', self: true }], it: { k: 'it' } };
+  if (/^~ blocks or becomes blocked by a creature$/.test(s)) return { on: [{ e: 'blkc', self: true }, { e: 'blkdc', self: true }], it: { k: 'it' } };
+  if ((m = s.match(new RegExp(`^~ and at least ${N} other creatures attack$`)))) return { on: [{ e: 'attacks', self: true, with: num(m[1]) }], it: { k: 'self' }, that: 'defender' };
+  if ((m = s.match(/^an? (.+?) attacks alone$/))) { const n = noun(m[1]); if (n && !n.rest && n.kind === 'perm') return { on: [{ e: 'attacks', f: n.f, alone: true }], it: { k: 'it' }, that: 'defender' }; }
   if (/^~ enters$/.test(s)) return { on: [{ e: 'enters', self: true }], it: { k: 'self' } };
   if (/^~ (dies|is put into a graveyard from the battlefield)$/.test(s)) return { on: [{ e: 'dies', self: true }], it: { k: 'self' } };
   if (/^~ leaves the battlefield$/.test(s)) return { on: [{ e: 'leaves', self: true }], it: { k: 'self' } };
@@ -601,6 +646,8 @@ function event(s: string): { on: Event[]; it?: Sel; that?: Who; once?: boolean }
     const e = ({ upkeep: 'upkeep', 'end step': 'end', 'draw step': 'drawstep' } as Record<string, string>)[m[2]] ?? 'main';
     return { on: [{ e: e as 'upkeep', who: w }] };
   }
+  if (/^the beginning of your (second|postcombat) main phase$/.test(s)) return { on: [{ e: 'main2', who: 'you' }] };
+  if (/^the beginning of each combat$/.test(s)) return { on: [{ e: 'combat', who: 'any' }] };
   if (/^the beginning of combat on your turn$/.test(s)) return { on: [{ e: 'combat', who: 'you' }] };
   return null;
 }
@@ -639,7 +686,7 @@ function bonus(r: string): Partial<Static> | null {
     }
   }
   const k = r.match(/^(?:,? ?and )?(?:has|have) ([a-z ,]+)$/);
-  if (k) { const l = kwList(k[1]); if (!l) return null; out.kw = l; return out; }
+  if (k) { const l = given(k[1]); if (!l) return null; out.kw = l; return out; }
   const cb = r.match(/^(?:,? ?and )?(can['’]t (?:be blocked|block|attack|attack or block)|can['’]t attack or block, and its activated abilities can['’]t be activated)$/);
   if (cb) {
     out.cant = /be blocked/.test(cb[1]) ? ['blocked'] : [...(/attack/.test(cb[1]) ? ['attack' as const] : []), ...(/block/.test(cb[1]) ? ['block' as const] : []), ...(/activated/.test(cb[1]) ? ['activate' as const] : [])];
@@ -657,6 +704,8 @@ function statics(l: string): Static | Static[] | null {
   if ((m = r.match(/^(?:As long as|During) (.+?), (.+)$/))) { const k = m[0].startsWith('During your turn') ? { c: 'yourTurn' as const } : cond(m[1]); if (!k) return null; cd = k; r = m[2].replace(/^it /, '~ '); }
   else if ((m = r.match(/^(.+) as long as (.+)$/))) { const k = cond(m[2]); if (!k) return null; cd = k; r = m[1]; }
 
+  if (/^You control enchanted (creature|permanent|artifact|land)$/.test(r)) return S({ s: 'steal' });
+  if ((m = r.match(/^Affinity for (.+)$/))) { const n = noun(m[1]); return n && !n.rest && n.kind === 'perm' ? S({ s: 'cost', on: 'self', n: { k: 'count', f: { ...n.f, ctrl: 'you' }, zone: 'bf', mul: 1 } }) : null; }
   if (/^~ enters tapped$/.test(r)) return S({ s: 'etbTapped' });
   if ((m = r.match(/^~ enters tapped unless (.+)$/))) {
     let u: RegExpMatchArray | null;
@@ -704,7 +753,7 @@ function statics(l: string): Static | Static[] | null {
     const b = bonus(m[2]);
     return b ? S({ ...b, on: m[1] === '~' ? 'self' : 'attached', cond: cd }) : null;
   }
-  const n = noun(r[0] === 'E' && /^Each /.test(r) ? r.slice(5) : r);
+  const n = noun(r.replace(/^(Each|All) /, ''));
   if (n && n.kind === 'perm' && !n.gy && n.rest) {
     if (n.f.any.some(a => a.subs?.some(x => ['when', 'whenever', 'at', 'you', 'each', 'if', 'as'].includes(x)))) return null;
     const mana = n.rest.match(/^ha(?:s|ve) "\{T\}: Add (.+?)\.?"$/);
@@ -727,7 +776,10 @@ export function normalize(name: string, text: string, legendary: boolean): strin
   }
   t = t.replace(/\b[Tt]his (creature|artifact|enchantment|land|Aura|Equipment|Vehicle|token|permanent|card)\b/g, '~')
     .replace(/enters the battlefield/g, 'enters').replace(/enters under your control/g, 'enters under your control')
-    .replace(/leave the battlefield/g, 'leaves the battlefield');
+    .replace(/leave the battlefield/g, 'leaves the battlefield')
+    // Planeswalkers aren't in the game, so "player or planeswalker" is just "player".
+    .replace(/\b(target player|target opponent|a player|an opponent|each opponent) or planeswalker\b/g, '$1')
+    .replace(/\bcast or copy\b/g, 'cast').replace(/ and whenever you fully unlock a Room/g, '').replace(/^When ~ enter,/gm, 'When ~ enters,');
   return t.split('\n').map(x => x.trim()).filter(Boolean);
 }
 
@@ -770,13 +822,13 @@ export function parseCard(name: string, type: string, text: string): Parsed {
       let okAll = true;
       for (const k of ks) {
         const lk = k.toLowerCase();
-        if (KWSET.has(lk)) { if (['myriad', 'ingest', 'split second', 'improvise'].includes(lk)) { okAll = false; continue; } out.kw.push(lk); }
+        if (KWSET.has(lk)) { if (['myriad', 'ingest', 'split second'].includes(lk)) { okAll = false; continue; } out.kw.push(lk); }
         else if (/^protection from (white|blue|black|red|green)$/.test(lk)) out.kw.push(lk);
         else if (/^protection/.test(lk)) okAll = false;
         else if (/^ward—/.test(lk)) { out.kw.push('ward'); out.kwN.ward = 2; }
         else {
           const q = lk.match(/^(\w+) \{?(\d+)\}?$/)!;
-          if (['rampage', 'poisonous', 'modular', 'renown', 'dredge'].includes(q[1])) { okAll = false; continue; }
+          if (['rampage', 'poisonous', 'modular', 'dredge'].includes(q[1])) { okAll = false; continue; }
           out.kw.push(q[1]); out.kwN[q[1]] = +q[2];
           if (q[1] === 'crew') out.ab.push({ k: 'act', cost: {}, crew: +q[2], targets: [], do: [], text: l });
         }
@@ -806,6 +858,8 @@ export function parseCard(name: string, type: string, text: string): Parsed {
       if (k) out.ab.push({ k: 'addcost', cost: k }); else out.left.push(l);
       continue;
     }
+    if ((m = l.match(/^Buyback ((?:\{[^}]+\})+)$/))) { out.ab.push({ k: 'kicker', cost: m[1], back: true }); continue; }
+    if ((m = l.match(/^Echo ((?:\{[^}]+\})+)$/))) { out.ab.push({ k: 'trig', on: [{ e: 'upkeep', who: 'you' }], cond: { c: 'fresh' }, text: l, targets: [], do: [{ op: 'unlesspay', mana: m[1], who: 'you', do: [{ op: 'sac', o: { k: 'self' } }] }] }); continue; }
     if ((m = l.match(/^Kicker ((?:\{[^}]+\})+)$/))) { out.ab.push({ k: 'kicker', cost: m[1] }); continue; }
     if ((m = l.match(/^Unearth ((?:\{[^}]+\})+)$/))) { out.ab.push({ k: 'act', from: 'gy', cost: { mana: m[1] }, sorcery: true, targets: [], do: [{ op: 'gy', o: { k: 'self' }, dest: 'bf' }, { op: 'pump', o: { k: 'self' }, p: 0, t: 0, kw: ['haste', 'unearthed'] }], text: l }); continue; }
 
@@ -833,12 +887,15 @@ export function parseCard(name: string, type: string, text: string): Parsed {
     if (!spell && (m = l.match(/^((?:\{|Tap |Sacrifice |Pay |Discard |Remove |Exile ~)[^:"]*): (.+)$/))) {
       const k = cost(m[1]);
       let eff = m[2], sorcery = false, once = false;
-      const am = eff.match(/^(.+?)\.? Activate only (as a sorcery|once each turn|during your turn)( and only once each turn)?\.?$/);
-      if (am) { eff = am[1]; sorcery = am[2] !== 'once each turn'; once = am[2] === 'once each turn' || !!am[3]; }
+      let early = false, only: Cond | undefined;
+      const am = eff.match(/^(.+?)\.? Activate only (as a sorcery|once each turn|during your turn, before attackers are declared|during your turn)( and only once each turn)?\.?$/);
+      if (am) { eff = am[1]; sorcery = am[2] !== 'once each turn'; early = /before/.test(am[2]); once = am[2] === 'once each turn' || !!am[3]; }
+      const oi = eff.match(/^(.+?)\.? Activate only if (.+?)( and only as a sorcery)?\.?$/);
+      if (oi) { const k2 = cond(oi[2].replace(/^there are (.+) cards in your graveyard$/, '$1 cards are in your graveyard')); if (!k2) { out.left.push(l); continue; } only = k2; eff = oi[1]; sorcery ||= !!oi[3]; }
       const b = k && body(eff, true, { k: 'self' });
       if (b) {
         const mana = b.do.length > 0 && b.do[0].op === 'mana' && b.targets.length === 0 && b.do.every(e => e.op === 'mana' || (e.op === 'dmg' && e.who === 'you') || e.op === 'life');
-        out.ab.push({ k: 'act', cost: k!, sorcery, once, mana, from: k!.exileSelfGy || /from your graveyard/.test(eff) && /~/.test(eff) ? 'gy' : k!.discardSelf ? 'hand' : undefined, text: l, ...b });
+        out.ab.push({ k: 'act', cost: k!, sorcery, once, early: early || undefined, cond: only, mana, from: k!.exileSelfGy || /from your graveyard/.test(eff) && /~/.test(eff) ? 'gy' : k!.discardSelf ? 'hand' : undefined, text: l, ...b });
         continue;
       }
       out.left.push(l); continue;

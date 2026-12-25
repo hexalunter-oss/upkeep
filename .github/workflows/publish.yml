@@ -1,4 +1,5 @@
-# Tests and builds the game on every push to main, then publishes it to GitHub Pages.
+# Tests and builds the game on every push to main, prepares the card files, then publishes to GitHub Pages.
+# It also runs once a week, so new sets show up by themselves. If anything fails, the site stays as it was.
 # Publishing starts once Pages is switched on: Settings > Pages > Source > GitHub Actions,
 # then run this once by hand from the Actions tab. After that it's automatic.
 name: Publish
@@ -7,6 +8,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '23 13 * * 2'
 
 permissions:
   contents: read
@@ -27,13 +30,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Downloads Scryfall's bulk card file and writes dist/cards.
+      - run: npm run cards
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
   publish:
     needs: build
-    if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
+    if: github.event_name != 'push' || github.event.repository.has_pages
     runs-on: ubuntu-latest
     permissions:
       pages: write

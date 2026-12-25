@@ -1,9 +1,13 @@
 import { fromApi, type ApiCard } from '../engine/cards';
 import type { CardDef, Color } from '../engine/types';
+import { fromRow, key, type CardIndex, type Row } from './rows';
 import { kv } from './store';
 
 /**
- * Card data and images come live from Scryfall (https://scryfall.com/docs/api). Nothing is bundled.
+ * Cards come from Scryfall (https://scryfall.com/docs/api). The published site carries a file of every card,
+ * refreshed each week by scripts/cards.mts. Without it, the game searches Scryfall live instead, as below.
+ * Pictures always come straight from Scryfall.
+ *
  * Searches are limited to two a second, so requests queue, and results are kept for a week.
  * Being told to slow down (429) means no requests for 30 seconds, then a gentler pace: see
  * https://scryfall.com/docs/api/rate-limits. Another device on the same connection can cause it.
@@ -60,18 +64,18 @@ function request(url: string): Promise<Page> {
   return job;
 }
 
-const KEEP = ['id', 'name', 'mana_cost', 'cmc', 'type_line', 'oracle_text', 'power', 'toughness', 'loyalty', 'colors', 'color_identity', 'rarity', 'edhrec_rank', 'artist', 'scryfall_uri', 'layout'] as const;
+const KEEP = ['id', 'name', 'mana_cost', 'cmc', 'type_line', 'oracle_text', 'power', 'toughness', 'loyalty', 'colors', 'color_identity', 'rarity', 'edhrec_rank', 'scryfall_uri', 'layout'] as const;
 function slim(c: ApiCard): ApiCard {
   const o: Record<string, unknown> = {};
   for (const k of KEEP) if (c[k] !== undefined) o[k] = c[k];
-  if (c.image_uris) o.image_uris = { small: c.image_uris.small, normal: c.image_uris.normal, art_crop: c.image_uris.art_crop };
+  if (c.image_uris) { const { grid, thumb, display, jpeg, normal } = c.image_uris; o.image_uris = { grid, thumb, display, jpeg: jpeg ?? normal }; }
   return o as unknown as ApiCard;
 }
 
 const live = new Map<string, Promise<CardDef[]>>();
 /** Runs a search, up to `pages` pages of 175, most-played cards first. */
 export function search(q: string, pages = 1): Promise<CardDef[]> {
-  const key = `q2:${pages}:${q}`;
+  const key = `q3:${pages}:${q}`;
   const hit = live.get(key);
   if (hit) return hit;
   const job = (async () => {
@@ -116,18 +120,61 @@ function plan(cs: Color[], deep: boolean): { q: string; pages: number }[] {
   return out;
 }
 
-/** All cards playable in these colors that this game knows about. */
-export async function pool(cs: Color[], opt: { deep?: boolean; onProgress?: (f: number) => void } = {}): Promise<CardDef[]> {
+/* ---------- the published card files ---------- */
+
+let index: Promise<CardIndex | null> | undefined;
+/** Every card, prepared when the site was published. Missing when the game is opened as a file, or while developing. */
+const cardIndex = () => (index ??= (location.protocol === 'file:' ? Promise.resolve(null) : fetch('cards/index.json').then(r => (r.ok ? r.json() as Promise<CardIndex> : null))).catch(() => null));
+const shelves = new Map<string, Promise<CardDef[]>>();
+function shelf(k: string, byHand: boolean): Promise<CardDef[]> {
+  const name = byHand ? `${k}-more` : k, hit = shelves.get(name);
+  if (hit) return hit;
+  const job = (async () => {
+    for (let n = 0; ; n++) {
+      try { const r = await fetch(`cards/${name}.json`); if (r.ok) return (await r.json() as Row[]).map(x => fromRow(x, k)); } catch { /* try again below */ }
+      if (n === 2) throw new ApiError('Couldn’t load the cards. Check your connection and try again.');
+      await pause(700 * (n + 1));
+    }
+  })();
+  shelves.set(name, job); job.catch(() => shelves.delete(name));
+  return job;
+}
+/** Every combination of these colors, colorless included. */
+const within = (cs: Color[]) => cs.reduce<Color[][]>((all, c) => [...all, ...all.map(x => [...x, c])], [[]]).map(key);
+
+export interface Want { byHand?: boolean; onProgress?: (f: number) => void }
+/** All cards playable in these colors: the ones the game runs by itself, plus the rest when `byHand` is set. */
+export async function pool(cs: Color[], opt: Want & { deep?: boolean } = {}): Promise<CardDef[]> {
+  const ix = await cardIndex();
+  if (!ix) return searched(cs, opt);
+  const jobs = within(cs).flatMap(k => [ix.counts[k]?.[0] ? [k, false] as const : null, opt.byHand && ix.counts[k]?.[1] ? [k, true] as const : null]).filter(x => x !== null);
+  let done = 0;
+  return (await Promise.all(jobs.map(([k, more]) => shelf(k, more).then(r => { opt.onProgress?.(++done / jobs.length); return r; })))).flat();
+}
+/** How many cards these colors can draw on, or null when that isn't known up front. */
+export async function poolSize(cs: Color[], byHand: boolean): Promise<number | null> {
+  const ix = await cardIndex();
+  return ix && within(cs).reduce((n, k) => n + (ix.counts[k]?.[0] ?? 0) + (byHand ? ix.counts[k]?.[1] ?? 0 : 0), 0);
+}
+const leads = (d: CardDef) => d.types.includes('creature') && (d.supers.includes('legendary') || /can be your commander/i.test(d.text));
+export async function commanders(cs: Color[], byHand = false): Promise<CardDef[]> {
+  const ix = await cardIndex(), k = key(cs);
+  if (!ix) return search(`${BASE} is:commander t:creature id=${id(cs)}`, 2);
+  const lists = await Promise.all([shelf(k, false), byHand && ix.counts[k]?.[1] ? shelf(k, true) : []]);
+  return lists.flat().filter(leads);
+}
+
+/** The same by live search, a page or two at a time. Slower and shallower, but it needs nothing published. */
+async function searched(cs: Color[], opt: { deep?: boolean; onProgress?: (f: number) => void }): Promise<CardDef[]> {
   const jobs = plan(cs, !!opt.deep), total = jobs.length;
   let done = 0;
   const lists = await Promise.all(jobs.map(j => search(j.q, j.pages).then(r => { opt.onProgress?.(++done / total); return r; })));
   return [...new Map(lists.flat().filter(d => d.ci.every(c => cs.includes(c))).map(d => [d.name, d])).values()];
 }
-export const commanders = (cs: Color[]) => search(`${BASE} is:commander t:creature id=${id(cs)}`, 2);
 
 const BASIC: Record<string, string> = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C' };
 export async function basics(): Promise<Record<string, CardDef>> {
-  const cards = await search('t:basic t:land -t:snow game:paper -is:funny', 1), out: Record<string, CardDef> = {};
+  const ix = await cardIndex(), cards = ix ? ix.basics.map(r => fromRow(r, (BASIC[r[0]] ?? 'C').toLowerCase())) : await search('t:basic t:land -t:snow game:paper -is:funny', 1), out: Record<string, CardDef> = {};
   for (const d of cards) if (BASIC[d.name]) out[BASIC[d.name]] ??= d;
   if (['W', 'U', 'B', 'R', 'G'].some(c => !out[c])) throw new ApiError('The card database didn’t return the basic lands. Try again in a moment.');
   return out;

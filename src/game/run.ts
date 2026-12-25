@@ -89,7 +89,7 @@ export const rate = (d: CardDef, commander: CardDef) => fit(d, lean(commander)) 
 
 /** Three commanders that differ from each other. */
 export async function offerCommanders(cs: Color[], byHand: boolean, seed: number): Promise<CardDef[]> {
-  const all = (await commanders(cs)).filter(d => byHand || ready(d));
+  const all = (await commanders(cs, byHand)).filter(d => byHand || ready(d));
   const r = rngFrom(seed), out: CardDef[] = [];
   const rest = [...all];
   while (out.length < 3 && rest.length) {
@@ -105,9 +105,9 @@ export async function startRun(o: { colors: Color[]; format: string; byHand: boo
   const [cards, basic] = await Promise.all([pool(o.colors, { deep: true, onProgress: o.onProgress }), basics()]);
   const r = rngFrom(o.seed);
   // The first deck is honest but plain: commons, with a few uncommons.
-  const plain = cards.filter(d => ready(d) && (d.rarity === 'common' || (d.rarity === 'uncommon' && r() < 0.4)));
+  const plain = cards.filter(d => ready(d) && (d.rarity === 'common' || (d.rarity === 'uncommon' && r() < 0.5)));
   const enough = plain.filter(d => !isLand(d)).length >= fmt.size * 0.65 ? plain : cards.filter(d => ready(d) && d.rarity !== 'mythic');
-  const deck = buildDeck(enough, o.commander, basic, fmt.size, lean(o.commander), r, 2.5);
+  const deck = buildDeck(enough, o.commander, basic, fmt.size, lean(o.commander), r, 2);
   const run: Run = {
     v: 1, seed: o.seed, colors: o.colors, format: o.format, byHand: o.byHand, commander: o.commander, deck: deck.cards, side: [], floor: 1, tries: 3, boons: [], stage: 'doors',
     doors: [], door: 0, offers: [], rerolls: 1, goalMet: false, won: false, boonOffer: [], taken: 0, startedAt: Date.now(),
@@ -161,8 +161,8 @@ export async function openDoor(run: Run, k: number, onProgress?: (f: number) => 
     // Computer players only get cards the engine runs completely, so nothing they do needs your help.
     const lead = cmds.filter(ready).map(d => ({ d, v: fit(d, S) + r() * 5 })).sort((a, b) => b.v - a.v)[0]?.d ?? cmds[0];
     if (!lead) throw new Error(`No commander found for ${f.name}. Try the other door.`);
-    const life = Math.round(fmt.life * (0.42 + 0.75 * push + (door.boss ? 0.25 : 0)));
-    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.15 + 0.8 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(1, 10 - 9 * push)) });
+    const life = Math.round(fmt.life * (0.32 + 0.6 * push + (door.boss ? 0.2 : 0)));
+    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.82 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push)) });
   }
   return seats;
 }
@@ -184,14 +184,14 @@ export function weakest(run: Run, deck = run.deck, land = false): number {
 /* ---------- rewards ---------- */
 
 export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 0): Promise<Offer[]> {
-  const cards = await pool(run.colors, { deep: true }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
+  const cards = await pool(run.colors, { deep: true, byHand: run.byHand }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
   const used = new Set<string>(), F = run.floor * 2;
   const base = cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d)));
   const bar = run.deck.filter(d => !isLand(d)).map(d => rate(d, run.commander)).sort((a, b) => a - b);
   const mid = bar[Math.floor(bar.length * 0.5)] ?? 0;
   const offer = (rare: boolean, k: number): Offer => {
     const odds = rare ? { common: 0, uncommon: 0.2, rare: 1.2, mythic: 1 } : { common: Math.max(0.05, 0.5 - F * 0.08), uncommon: 1, rare: 0.12 + F * 0.07, mythic: F * 0.02 };
-    const scored = base.filter(d => !used.has(d.name)).map(d => ({ d, v: (rate(d, run.commander) - mid) * 0.35 + Math.log((odds as Record<string, number>)[d.rarity] || 0.001) * 0.8 + r() * 4.5 })).sort((a, b) => b.v - a.v).map(x => x.d);
+    const scored = base.filter(d => !used.has(d.name)).map(d => ({ d, v: (rate(d, run.commander) - mid) * 0.42 + Math.log((odds as Record<string, number>)[d.rarity] || 0.001) * 0.8 + r() * 3.6 })).sort((a, b) => b.v - a.v).map(x => x.d);
     // Each row gives a creature, an answer and something else, so the choice is a real one.
     const out: CardDef[] = [];
     const grab = (f: (d: CardDef) => boolean) => { const d = scored.find(x => f(x) && !out.includes(x)); if (d) { out.push(d); used.add(d.name); } };
@@ -223,7 +223,7 @@ export function take(run: Run, d: CardDef, out: number): Run {
 /* ---------- saving ---------- */
 
 /** Rules text is read again on load, so saves benefit from a newer reader. */
-const renew = (d: CardDef): CardDef => makeDef({ ...d });
+const renew = (d: CardDef): CardDef => makeDef({ ...d, imgSmall: d.imgSmall?.includes('/small/') ? '' : d.imgSmall });
 /** Whose climb is being saved. Empty for a guest, so guests keep the climb they already had. */
 let who = '';
 const at = (k: string, id = who) => (id ? `${k}:${id}` : k);
