@@ -23,6 +23,8 @@ export interface Run {
   doors: Door[]; door: number; seats?: Seat[]; fight?: State;
   offers: Offer[]; rerolls: number; goalMet: boolean; won: boolean; boonOffer: string[];
   taken: number; startedAt: number;
+  /** Every card offered so far this climb, oldest first, so none of them come round again. */
+  seen?: string[];
 }
 
 /* ---------- table conditions, goals, boons ---------- */
@@ -183,10 +185,31 @@ export function weakest(run: Run, deck = run.deck, land = false): number {
 
 /* ---------- rewards ---------- */
 
+/** Leaves out cards this climb has already shown. If too few would remain, the ones shown longest ago come back first. */
+export function fresh(cards: CardDef[], seen: string[], need: number): CardDef[] {
+  for (let from = 0; ; from += Math.max(1, Math.ceil(seen.length / 6))) {
+    const skip = new Set(seen.slice(from)), left = cards.filter(d => !skip.has(d.name));
+    if (left.length >= need || from >= seen.length) return left;
+  }
+}
+const names = (l: Offer[]) => l.flatMap(o => o.cards.map(d => d.name));
+/** Lays out the rewards for a floor that was just won. */
+export async function deal(run: Run, door: Door): Promise<Run> {
+  const offers = await makeOffers(run, door, run.goalMet);
+  return { ...run, offers, seen: [...(run.seen ?? []), ...names(offers)] };
+}
+/** Swaps the three cards on show for three others of the same kind, or returns null when there aren't any. */
+export async function redeal(run: Run, door: Door): Promise<Run | null> {
+  const now = run.offers[0], lands = now.cards.every(isLand);
+  const next = (await makeOffers(run, door, true, 100 + run.rerolls * 7 + run.offers.length)).find(o => o.rare === now.rare && o.cards.every(isLand) === lands && o.cards.length > 0);
+  if (!next || next.cards.every(d => now.cards.some(x => x.name === d.name))) return null;
+  return { ...run, rerolls: run.rerolls - 1, offers: [next, ...run.offers.slice(1)], seen: [...(run.seen ?? []), ...names([next])] };
+}
+
 export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 0): Promise<Offer[]> {
   const cards = await pool(run.colors, { deep: true, byHand: run.byHand }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
   const used = new Set<string>(), F = run.floor * 2;
-  const base = cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d)));
+  const seen = run.seen ?? [], base = fresh(cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d))), seen, 80);
   const bar = run.deck.filter(d => !isLand(d)).map(d => rate(d, run.commander)).sort((a, b) => a - b);
   const mid = bar[Math.floor(bar.length * 0.5)] ?? 0;
   const offer = (rare: boolean, k: number): Offer => {
@@ -205,7 +228,7 @@ export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 
   if (goalMet) list.push(offer(true, 0));
   // Multicolor decks get a shot at better lands on some floors.
   if (run.colors.length > 1 && run.floor % 2 === 0) {
-    const lands = cards.filter(d => isLand(d) && ready(d) && !own.has(d.name)).map(d => ({ d, v: landValue(d, run.colors) + r() * 1.5 })).filter(x => x.v > 1.5).sort((a, b) => b.v - a.v).slice(0, 3).map(x => x.d);
+    const lands = fresh(cards.filter(d => isLand(d) && ready(d) && !own.has(d.name) && landValue(d, run.colors) > 0.8), seen, 3).map(d => ({ d, v: landValue(d, run.colors) + r() * 1.5 })).filter(x => x.v > 1.5).sort((a, b) => b.v - a.v).slice(0, 3).map(x => x.d);
     if (lands.length === 3) list.splice(1, 0, { cards: lands, rare: false });
   }
   return list;
@@ -270,6 +293,7 @@ export async function load(): Promise<Run | null> {
     const f = (l: CardDef[]) => l.map(renew);
     run.commander = renew(run.commander); run.deck = f(run.deck); run.side = f(run.side);
     run.offers = run.offers.map(o => ({ ...o, cards: f(o.cards) }));
+    run.seen ??= names(run.offers);
     run.seats?.forEach(s => { s.deck = { commander: renew(s.deck.commander), cards: f(s.deck.cards) } as Deck; });
     if (run.fight) for (const k of Object.keys(run.fight.defs)) { const o = run.fight.defs[k]; const n = renew(o); n.left = o.left.length ? n.left : []; run.fight.defs[k] = n; }
     return shorten(run);

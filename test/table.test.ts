@@ -42,3 +42,10 @@ it('undoes a play', async () => {
   t.play(land); await vi.advanceTimersByTimeAsync(2000); expect(t.g.P(0).hand.length).toBe(before - 1);
   t.undo(); expect(t.g.P(0).hand.length).toBe(before);
 });
+it('holds opponents still while paused, then carries on', async () => {
+  t.end(); await vi.advanceTimersByTimeAsync(200); t.pause(true); await vi.advanceTimersByTimeAsync(1500);
+  const at = JSON.stringify([t.g.s.turn, t.g.s.phase, t.g.s.log.length, t.g.P(1).hand.length]);
+  await vi.advanceTimersByTimeAsync(60_000); expect(JSON.stringify([t.g.s.turn, t.g.s.phase, t.g.s.log.length, t.g.P(1).hand.length])).toBe(at); expect(t.myTurn).toBe(false);
+  t.pause(false); await vi.advanceTimersByTimeAsync(20_000); expect(t.myTurn || !!t.prompt).toBe(true);
+});
+it('knows where a saved game picks up', async () => { expect(t.savedAt).toBe('here'); t.end(); await vi.advanceTimersByTimeAsync(100); expect(t.savedAt).toBe('turn'); });

@@ -18,7 +18,8 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
   const g = t.g, me = g.P(ME), p = t.prompt, q = p?.t === 'ask' ? p.q : null;
   const [menu, setMenu] = useState<Menu | null>(null);
   const [pile, setPile] = useState<{ p: number; z: 'gy' | 'exile' | 'lib' } | null>(null);
-  const [panel, setPanel] = useState<'log' | 'options' | 'token' | 'keys' | null>(null);
+  const [panel, setPanel] = useState<'log' | 'options' | 'token' | 'keys' | 'pause' | null>(null);
+  useEffect(() => { t.pause(!!panel); return () => t.pause(false); }, [t, panel]);
   const [near, setNear] = useState(1);
   const [pays, setPays] = useState<number[]>([]);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number } | null>(null);
@@ -154,8 +155,8 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
       if (e.key === '?') setPanel(x => (x === 'keys' ? null : 'keys'));
       if ((e.target as HTMLElement).matches('input,select,textarea') || e.metaKey || e.ctrlKey) return;
       if (e.key === ' ' && !(e.target as HTMLElement).matches('button')) { e.preventDefault(); keys.current.main?.go(); }
-      else if (e.key === 'a') keys.current.alt?.go(); else if (e.key === 'z') t.undo(); else if (e.key === 'l') setPanel(x => (x === 'log' ? null : 'log'));
-      else if (e.key === 'Escape') { if (menu || panel || pile) { setMenu(null); setPanel(null); setPile(null); } else t.cancel(); }
+      else if (e.key === 'a') keys.current.alt?.go(); else if (e.key === 'z') t.undo(); else if (e.key === 'l') setPanel(x => (x === 'log' ? null : 'log')); else if (e.key === 'p') setPanel(x => (x === 'pause' ? null : 'pause'));
+      else if (e.key === 'Escape') { if (menu || panel || pile) { setMenu(null); setPanel(null); setPile(null); } else if (t.prompt || t.attack.size || t.blocker) t.cancel(); else setPanel('pause'); }
     };
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
   }, [t, menu, panel, pile]);
@@ -227,7 +228,7 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
       </section>
 
       <section className="strip">
-        <button className="link quiet" onClick={() => setPanel('options')}>Floor {floor}{me.turns > 0 && <small> Turn {me.turns}</small>}</button>
+        <div className="spot"><button className="pause" aria-label="Pause" title="Pause" onClick={() => setPanel('pause')} /><button className="link quiet" onClick={() => setPanel('options')}>Floor {floor}{me.turns > 0 && <small> Turn {me.turns}</small>}</button></div>
         <p className={hint ? 'ask' : ''} data-def={hint ? undefined : last?.card} aria-live="polite" onClick={() => !hint && setPanel('log')}>{hint || (last ? last.text : `Playing first: ${g.P(g.s.active).name}`)}</p>
         {want && goal ? <button className={`link quiet goal${done && !goal.atEnd ? ' met' : ''}`} onClick={() => setPanel('options')}>{goalText(want)}{!goal.atEnd && !done ? <small> {Math.min(goal.at(g, ME), want.n)}/{want.n}</small> : null}</button> : <span className="soft goal">Last floor</span>}
       </section>
@@ -267,9 +268,10 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
       {menu && <CardMenu t={t} m={menu} close={() => setMenu(null)} look={(pid, z) => { setMenu(null); setPile({ p: pid, z }); }} token={() => { setMenu(null); setPanel('token'); }} />}
       {pile && <Pile t={t} {...pile} close={() => setPile(null)} menu={openMenu} />}
       {panel === 'log' && <Sheet title="What happened" onClose={() => setPanel(null)}><ol className="log">{[...g.s.log].reverse().slice(0, 120).map((l, i) => <li key={i} data-me={l.by === ME || undefined} data-turn={/(^Your|’s) turn$/.test(l.text) || undefined} data-def={l.card}>{l.text}</li>)}</ol></Sheet>}
+      {panel === 'pause' && <Paused t={t} floor={floor} turn={me.turns} resume={() => setPanel(null)} settings={() => setPanel('options')} exit={onLeave} quit={() => { setPanel(null); t.concede(); }} />}
       {panel === 'keys' && <Sheet title="Shortcuts" onClose={() => setPanel(null)}><Keys /></Sheet>}
       {panel === 'token' && <TokenMaker t={t} close={() => setPanel(null)} />}
-      {panel === 'options' && <Options door={door} floor={floor} met={done} mat={mat} pickMat={pickMat} onLeave={onLeave} onQuit={() => { setPanel(null); t.concede(); }} onLog={() => setPanel('log')} close={() => { setPanel(null); t.bump(); }} />}
+      {panel === 'options' && <Options door={door} floor={floor} met={done} mat={mat} pickMat={pickMat} onLog={() => setPanel('log')} close={() => { setPanel(null); t.bump(); }} />}
     </div>
   );
 }
@@ -281,7 +283,7 @@ function Lands({ t }: { t: Table }) {
   return <span title="Mana you can make">{n} mana{n > 0 && <span className="lands">{all.sort((a, b) => rank(a) - rank(b)).slice(0, 9).map((o, i) => <i key={i} style={{ background: o.length > 4 ? 'conic-gradient(var(--W) 20%, var(--U) 0 40%, var(--B) 0 60%, var(--R) 0 80%, var(--G) 0)' : o.length > 1 ? `conic-gradient(${o.map((c, k) => `var(--${c}) ${(k / o.length) * 100}% ${((k + 1) / o.length) * 100}%`).join(', ')})` : `var(--${o[0]})` }} />)}</span>}</span>;
 }
 
-const Keys = () => <dl className="keys">{[['Space', 'Press the main button'], ['A', 'Attack with all, or the second button'], ['Z', 'Undo'], ['L', 'What happened'], ['Esc', 'Close or cancel'], ['?', 'Shortcuts']].map(([k, w]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{w}</dd></div>)}</dl>;
+const Keys = () => <dl className="keys">{[['Space', 'Press the main button'], ['A', 'Attack with all, or the second button'], ['Z', 'Undo'], ['P', 'Pause'], ['L', 'What happened'], ['Esc', 'Close or cancel, or pause'], ['?', 'Shortcuts']].map(([k, w]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{w}</dd></div>)}</dl>;
 
 function Life({ g, pid, d }: { g: Table['g']; pid: number; d?: number }) { const n = g.P(pid).life; return <span className="life"><b key={n}>{n}</b>{d ? <i key={`${d}/${n}`} className={d > 0 ? 'plus' : 'minus'}>{d > 0 ? `+${d}` : `−${-d}`}</i> : null}</span>; }
 
@@ -370,11 +372,19 @@ function TokenMaker({ t, close }: { t: Table; close: () => void }) {
   </Sheet>;
 }
 
-function Options({ door, floor, met, onLeave, onQuit, onLog, close, mat, pickMat }: MatProps & { door: Door; floor: number; met: boolean; onLeave: () => void; onQuit: () => void; onLog: () => void; close: () => void }) {
+function Paused({ t, floor, turn, resume, settings, exit, quit }: { t: Table; floor: number; turn: number; resume: () => void; settings: () => void; exit: () => void; quit: () => void }) {
   const [sure, setSure] = useState(false);
+  const back = { here: 'If you exit, you’ll come back to exactly this point.', choice: 'If you exit, you’ll come back to just before this choice.', turn: 'If you exit, you’ll come back to your last turn, just before you ended it.', floor: 'If you exit now, this floor starts again when you come back.' }[t.savedAt];
+  return <Sheet title="Paused" sub={`Floor ${floor}${turn ? `, turn ${turn}` : ''}`} onClose={resume} foot={<><button className="btn main" onClick={resume}>Resume</button><button className="btn" onClick={exit}>Save and exit</button></>}>
+    <p>{back}</p>
+    <p className="more"><button className="link" onClick={settings}>Settings</button><button className="link quiet" onClick={() => (sure ? quit() : setSure(true))}>{sure ? 'Tap again to lose a try and leave this floor' : 'Concede this floor'}</button></p>
+  </Sheet>;
+}
+
+function Options({ door, floor, met, onLog, close, mat, pickMat }: MatProps & { door: Door; floor: number; met: boolean; onLog: () => void; close: () => void }) {
   const [, re] = useState(0), set = (p: Parameters<typeof setPrefs>[0]) => { setPrefs(p); re(x => x + 1); };
   const Seg = <T extends string>({ v, opts, on }: { v: T; opts: [T, string][]; on: (x: T) => void }) => <div className="seg">{opts.map(([k, l]) => <button key={k} aria-pressed={v === k} onClick={() => on(k)}>{l}</button>)}</div>;
-  return <Sheet title={`Floor ${floor}`} sub={door.foes.map(f => f.name).join(', ')} onClose={close} foot={<><button className="btn" onClick={onLog}>What happened</button><button className="link" onClick={onLeave}>Save and leave</button><button className="link quiet" onClick={() => (sure ? onQuit() : setSure(true))}>{sure ? 'Lose a try and stop?' : 'Concede'}</button></>}>
+  return <Sheet title={`Floor ${floor}`} sub={door.foes.map(f => f.name).join(', ')} onClose={close} foot={<><button className="btn" onClick={onLog}>What happened</button></>}>
     <dl className="facts"><dt>This table</dt><dd>{TWISTS[door.twist].name}. {TWISTS[door.twist].text}</dd>{door.goal && <><dt>Bonus</dt><dd>{goalText(door.goal)}, for an extra rare pick{met && !GOALS[door.goal.id].atEnd ? '. Done' : ''}</dd></>}</dl>
     <div className="set"><span>Opponents’ pace</span><Seg v={PREFS.pace} opts={[['calm', 'Calm'], ['normal', 'Normal'], ['quick', 'Quick']]} on={pace => set({ pace })} /></div>
     <div className="set"><span>Pause so I can respond</span><Seg v={PREFS.stops} opts={[['smart', 'When it matters'], ['always', 'Always'], ['never', 'Never']]} on={stops => set({ stops })} /></div>

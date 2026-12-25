@@ -27,6 +27,8 @@ export class Table implements Agent {
   blocks = new Map<number, number>(); blocker = 0;
   focus: { id: number; by: number; kind: string } | null = null; hits = new Map<number, number>();
   toast: { text: string; card?: number; n: number } | null = null;
+  /** Held while a menu is open, so opponents don't carry on behind it. */
+  paused = false;
   private endTurn: (() => void) | null = null; private subs = new Set<() => void>(); private past: State[] = []; private lifeSeen: number[] = []; private queued = false;
   onIdle: (s: State) => void = () => {};
   onOver: (g: Game) => void = () => {};
@@ -68,6 +70,8 @@ export class Table implements Agent {
     if (kind !== 'cast') this.focus = null;
     // If you act while the table is moving, everyone else holds until you're done.
     while (this.busy && !inside && !this.dead) await sleep(60);
+    // Nothing moves while the game is paused or out of sight.
+    while ((this.paused || (typeof document !== 'undefined' && document.hidden)) && !this.dead) await sleep(80);
     if (this.dead) return new Promise<void>(() => {});
   }
 
@@ -106,6 +110,9 @@ export class Table implements Agent {
   get myTurn() { return this.g.s.active === ME && this.idle; }
   /** Actions are fine on your own turn, and with instants whenever the table is waiting. */
   get free() { return !this.busy && !this.dead && !this.g.s.over && (!this.prompt || this.prompt.t === 'window' || (this.prompt.t === 'ask' && this.prompt.q.t === 'block')); }
+  pause(on: boolean) { this.paused = on; }
+  /** Where a saved game picks up again if you leave right now. */
+  get savedAt(): 'here' | 'choice' | 'turn' | 'floor' { return this.myTurn ? (this.free && !this.prompt ? 'here' : 'choice') : this.past.length ? 'turn' : 'floor'; }
   mark() { if (!this.myTurn) return; const z = this.g.snapshot(); this.past.push(z); if (this.past.length > 40) this.past.shift(); this.onIdle(z); }
   get canUndo() { return this.myTurn && !this.busy && !this.prompt && this.past.length > 1; }
   undo() { if (!this.canUndo) return; this.past.pop(); this.g.restore(this.past[this.past.length - 1]); this.lifeSeen = this.g.s.players.map(p => p.life); this.attack.clear(); this.onIdle(this.past[this.past.length - 1]); this.bump(); }

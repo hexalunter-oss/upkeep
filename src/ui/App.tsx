@@ -4,7 +4,7 @@ import type { CardDef, Color } from '../engine/types';
 import { basics, commanders, poolSize, rest } from '../game/api';
 import { canSignIn, forget, showButton, type Me } from '../game/google';
 import { shrink } from '../game/mat';
-import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, makeOffers, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, weakest, type Run } from '../game/run';
+import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, deal, redeal, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, weakest, type Run } from '../game/run';
 import { Bar, COLOR_NAME, Dot, Dots, Face, MatPick, Sheet, Tower } from './bits';
 import { Board } from './Board';
 import { Preview } from './preview';
@@ -54,8 +54,8 @@ function Game() {
         setTable(null); put(n); return;
       }
       if (r.floor >= TOP) { setTable(null); put({ ...r, won: true, fight: undefined, seats: undefined, stage: 'over', offers: [] }); return; }
-      const n: Run = { ...r, won: true, goalMet: met, fight: undefined, seats: undefined, stage: 'reward', offers: [], rerolls: 1 + r.boons.filter(b => b === 'reroll').length };
-      try { n.offers = await makeOffers(n, door, met); } catch (e) { setErr(why(e)); }
+      let n: Run = { ...r, won: true, goalMet: met, fight: undefined, seats: undefined, stage: 'reward', offers: [], rerolls: 1 + r.boons.filter(b => b === 'reroll').length };
+      try { n = await deal(n, door); } catch (e) { setErr(why(e)); }
       setTable(null); put(n);
     };
     setTable(t); t.start();
@@ -97,7 +97,7 @@ function Game() {
   if (table) return <Board t={table} door={run.doors[run.door]} floor={run.floor} onLeave={leave} mat={mat} pickMat={f => pickMat(run, f)} />;
 
   return <main className="page">
-    <nav><button className="link quiet" onClick={leave}>Upkeep</button><span>{run.stage === 'over' ? '' : `${run.tries} ${run.tries === 1 ? 'try' : 'tries'} left`}</span><button className="link" onClick={() => setDeck(true)}>Your deck</button></nav>
+    <nav><button className="link quiet" onClick={leave}>{run.stage === 'over' ? 'Home' : 'Save and exit'}</button><span>{run.stage === 'over' ? '' : `${run.tries} ${run.tries === 1 ? 'try' : 'tries'} left`}</span><button className="link" onClick={() => setDeck(true)}>Your deck</button></nav>
     {err && <p className="err" role="alert">{err} <button className="link" onClick={() => setErr('')}>Dismiss</button></p>}
     {load_ !== null ? <Loading f={load_} text="Shuffling up" /> : run.stage === 'doors' ? <Doors run={run} open={k => enter(run, k)}><MatPick url={mat} pick={f => pickMat(run, f)} /></Doors>
       : run.stage === 'reward' ? <Reward run={run} put={put} done={settle} fail={setErr} />
@@ -213,11 +213,11 @@ function Doors({ run, open, children }: { run: Run; open: (k: number) => void; c
 function Reward({ run, put, done, fail }: { run: Run; put: (r: Run) => void; done: (r: Run) => void; fail: (s: string) => void }) {
   const [out, setOut] = useState<number | null>(null), [swap, setSwap] = useState(false), [busy, setBusy] = useState(false);
   const door = run.doors[run.door], offer = run.offers[0], total = useRef(run.offers.length), at = total.current - run.offers.length + 1;
-  useEffect(() => { if (!offer) void makeOffers(run, door, run.goalMet).then(o => { total.current = o.length; put({ ...run, offers: o }); }, e => fail(why(e))); }, []);
+  useEffect(() => { if (!offer) void deal(run, door).then(r => { total.current = r.offers.length; put(r); }, e => fail(why(e))); }, []);
   if (!offer) return <Loading f={0.5} text="Picking out some cards" />;
   const lands = offer.cards.every(isLand), cut = out ?? weakest(run, run.deck, lands), gone = run.deck[cut];
   const step = (r: Run) => { setOut(null); const n = { ...r, offers: r.offers.slice(1) }; if (n.offers.length) put(n); else done(n); };
-  const redo = async () => { setBusy(true); try { const o = await makeOffers(run, door, run.goalMet, 100 + run.rerolls * 7 + run.offers.length); const same = o.filter(x => x.cards.every(isLand) === lands); put({ ...run, rerolls: run.rerolls - 1, offers: [same[Math.min(at - 1, same.length - 1)] ?? offer, ...run.offers.slice(1)] }); } catch (e) { fail(why(e)); } setBusy(false); };
+  const redo = async () => { setBusy(true); try { const r = await redeal(run, door); if (r) put(r); else fail('There’s nothing else like these to show, so that one’s free.'); } catch (e) { fail(why(e)); } setBusy(false); };
   return <div className="center">
     <h1>{lands ? 'Better land' : offer.rare ? 'Something rare' : 'Take a card'}</h1>
     <p className="soft">{at === 1 ? `Floor ${run.floor} is yours. ${run.goalMet ? 'Bonus done, so there’s an extra rare pick. ' : ''}` : ''}{at < total.current ? `${total.current - at} more pick${total.current - at > 1 ? 's' : ''} after this.` : 'Last pick.'}</p>
