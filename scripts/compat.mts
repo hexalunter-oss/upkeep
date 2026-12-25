@@ -83,7 +83,7 @@ export function compat(items: Item[], tags: Tag[], decks: OfficialDeck[], keep =
     for (const [x, v] of w) { const k = dim.get(x); if (k !== undefined) byWant[k] = v * rare(x) / 3; }
     for (const c of from) { let p = 0, q = 0; for (const k of vec[c]) { p += byWant[k]; q += byDeck[k]; } a[c] = Math.min(6, p); b[c] = q; }
     const sa = spread(a, from), sb = spread(b, from);
-    return { byWant, asked: a, of: (c: number) => a[c] / sa + b[c] / sb - 0.35 * Math.log(1 + items[c].rank / 1500) };
+    return { byWant, asked: a, of: (c: number) => a[c] / sa + b[c] / sb - 1.4 * Math.log(1 + items[c].rank / 1500) };
   };
 
   return {

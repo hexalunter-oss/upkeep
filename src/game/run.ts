@@ -226,8 +226,8 @@ async function perfect(run: Run, offers: Offer[], r: Rng): Promise<boolean> {
   const m = await meet(run.commander), skip = new Set([...(run.seen ?? []), ...names(offers), ...[run.commander, ...run.deck, ...run.side].map(d => d.name)]);
   const best = (await pool(run.colors, { deep: true, byHand: run.byHand })).filter(d => !isLand(d) && ready(d) && !skip.has(d.name) && (m.get(d.name)?.place ?? 99) < 30);
   const sets = offers.filter(o => !o.cards.every(isLand)); if (!best.length || !sets.length) return false;
-  // Of three likely ones, the strongest.
-  const card = some(r, best, 3).sort((a, b) => rate(b, run.commander) - rate(a, run.commander))[0], set = pick(r, sets);
+  // Of four likely ones, whichever suits the commander best. Raw stats don't come into it.
+  const card = some(r, best, 4).sort((a, b) => m.get(a.name)!.place - m.get(b.name)!.place)[0], set = pick(r, sets);
   const like = set.cards.findIndex(d => kindOf(d) === kindOf(card)), at = like >= 0 ? like : set.cards.length - 1;
   set.cards[at] = card; set.perfect = card.name; set.why = m.get(card.name)!.why;
   return true;
