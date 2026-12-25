@@ -186,8 +186,7 @@ describe('more kinds of cards', () => {
     const c = card('Vow', '{W}', 'Enchantment — Aura', "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under its owner's control."); expect(c.left).toEqual([]);
     const g = table(), a = put(g, 0, body('Pal')), v = put(g, 0, c); g.i(v).attached = a; g.move(a, 'gy'); return g.flush().then(() => expect(g.i(a).zone).toBe('bf'));
   });
-  it('won’t pretend to hand out keywords it can’t run', () => {
-    expect(card('Plague', '{1}{B}', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has infect.').left.length).toBe(1);
+  it('leaves out cards about things that aren’t in the game', () => {
     expect(card('Shelf', '{1}{G}', 'Creature — Tester', '{T}: Return target Saga card from your graveyard to your hand.', '1/1').left.length).toBe(1);
   });
   it('wakes a god once you’re devoted enough', () => {

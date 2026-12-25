@@ -1,6 +1,6 @@
 import { fromApi, type ApiCard } from '../engine/cards';
 import type { CardDef, Color } from '../engine/types';
-import { fromRow, key, type CardIndex, type FitFile, type Row } from './rows';
+import { fromRow, key, READER, type CardIndex, type FitFile, type Row } from './rows';
 import { kv } from './store';
 
 /**
@@ -126,12 +126,14 @@ let index: Promise<CardIndex | null> | undefined;
 /** Every card, prepared when the site was published. Missing when the game is opened as a file, or while developing. */
 const cardIndex = () => (index ??= (location.protocol === 'file:' ? Promise.resolve(null) : fetch('cards/index.json').then(r => (r.ok ? r.json() as Promise<CardIndex> : null))).catch(() => null));
 const shelves = new Map<string, Promise<CardDef[]>>();
-function shelf(k: string, byHand: boolean): Promise<CardDef[]> {
-  const name = byHand ? `${k}-more` : k, hit = shelves.get(name);
+/** The cards of exactly these colors that the game runs by itself, or the commanders among them that need a hand. */
+function shelf(k: string, more = false): Promise<CardDef[]> {
+  const name = more ? `${k}-more` : k, hit = shelves.get(name);
   if (hit) return hit;
   const job = (async () => {
+    const trust = !!READER && (await cardIndex())?.v === READER;
     for (let n = 0; ; n++) {
-      try { const r = await fetch(`cards/${name}.json`); if (r.ok) return (await r.json() as Row[]).map(x => fromRow(x, k)); } catch { /* try again below */ }
+      try { const r = await fetch(`cards/${name}.json`); if (r.ok) return (await r.json() as Row[]).map(x => fromRow(x, k, trust)); } catch { /* try again below */ }
       if (n === 2) throw new ApiError('Couldn’t load the cards. Check your connection and try again.');
       await pause(700 * (n + 1));
     }
@@ -142,19 +144,18 @@ function shelf(k: string, byHand: boolean): Promise<CardDef[]> {
 /** Every combination of these colors, colorless included. */
 const within = (cs: Color[]) => cs.reduce<Color[][]>((all, c) => [...all, ...all.map(x => [...x, c])], [[]]).map(key);
 
-export interface Want { byHand?: boolean; onProgress?: (f: number) => void }
-/** All cards playable in these colors: the ones the game runs by itself, plus the rest when `byHand` is set. */
-export async function pool(cs: Color[], opt: Want & { deep?: boolean } = {}): Promise<CardDef[]> {
+/** All cards playable in these colors that the game runs by itself. */
+export async function pool(cs: Color[], opt: { deep?: boolean; onProgress?: (f: number) => void } = {}): Promise<CardDef[]> {
   const ix = await cardIndex();
   if (!ix) return searched(cs, opt);
-  const jobs = within(cs).flatMap(k => [ix.counts[k]?.[0] ? [k, false] as const : null, opt.byHand && ix.counts[k]?.[1] ? [k, true] as const : null]).filter(x => x !== null);
+  const jobs = within(cs).filter(k => ix.counts[k]?.[0]);
   let done = 0;
-  return (await Promise.all(jobs.map(([k, more]) => shelf(k, more).then(r => { opt.onProgress?.(++done / jobs.length); return r; })))).flat();
+  return (await Promise.all(jobs.map(k => shelf(k).then(r => { opt.onProgress?.(++done / jobs.length); return r; })))).flat();
 }
 /** How many cards these colors can draw on, or null when that isn't known up front. */
-export async function poolSize(cs: Color[], byHand: boolean): Promise<number | null> {
+export async function poolSize(cs: Color[]): Promise<number | null> {
   const ix = await cardIndex();
-  return ix && within(cs).reduce((n, k) => n + (ix.counts[k]?.[0] ?? 0) + (byHand ? ix.counts[k]?.[1] ?? 0 : 0), 0);
+  return ix && within(cs).reduce((n, k) => n + (ix.counts[k]?.[0] ?? 0), 0);
 }
 const fitFiles = new Map<string, Promise<FitFile | null>>();
 /** The cards that go best with a commander, best first, with a short reason. Empty when nothing's been published for it. */
@@ -168,10 +169,11 @@ export async function matches(commander: CardDef): Promise<Map<string, { place: 
   return out;
 }
 const leads = (d: CardDef) => d.types.includes('creature') && (d.supers.includes('legendary') || /can be your commander/i.test(d.text));
-export async function commanders(cs: Color[], byHand = false): Promise<CardDef[]> {
+/** Every commander of exactly these colors, including those with a part you'd do by hand. */
+export async function commanders(cs: Color[]): Promise<CardDef[]> {
   const ix = await cardIndex(), k = key(cs);
   if (!ix) return search(`${BASE} is:commander t:creature id=${id(cs)}`, 2);
-  const lists = await Promise.all([shelf(k, false), byHand && ix.counts[k]?.[1] ? shelf(k, true) : []]);
+  const lists = await Promise.all([ix.counts[k]?.[0] ? shelf(k) : [], ix.counts[k]?.[1] ? shelf(k, true) : []]);
   return lists.flat().filter(leads);
 }
 

@@ -1,0 +1,53 @@
+/**
+ * Keywords, written out as the sentences they stand for, so the same reader handles them.
+ * `RUNS` lists the ones the engine deals with directly.
+ */
+const nth = (n: number) => ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] ?? String(n);
+export const LONG: Record<string, (n: number) => string> = {
+  prowess: () => 'Whenever you cast a noncreature spell, ~ gets +1/+1 until end of turn.',
+  exalted: () => 'Whenever a creature you control attacks alone, it gets +1/+1 until end of turn.',
+  annihilator: n => `Whenever ~ attacks, defending player sacrifices ${n} permanents.`,
+  afterlife: n => `When ~ dies, create ${n} 1/1 white and black Spirit creature tokens with flying.`,
+  bushido: n => `Whenever ~ blocks or becomes blocked, it gets +${n}/+${n} until end of turn.`,
+  fabricate: n => `When ~ enters, choose one —\n• Put ${n} +1/+1 counters on ~.\n• Create ${n} 1/1 colorless Servo artifact creature tokens.`,
+  soulshift: n => `When ~ dies, you may return target Spirit card with mana value ${n} or less from your graveyard to your hand.`,
+  bloodthirst: n => `~ enters with ${n} +1/+1 counters on it if an opponent lost life this turn.`,
+  afflict: n => `Whenever ~ becomes blocked, defending player loses ${n} life.`,
+  frenzy: n => `Whenever ~ attacks and isn't blocked, it gets +${n}/+0 until end of turn.`,
+  flanking: () => 'Whenever ~ becomes blocked by a creature, that creature gets -1/-1 until end of turn.',
+  'battle cry': () => 'Whenever ~ attacks, other attacking creatures you control get +1/+0 until end of turn.',
+  riot: () => 'When ~ enters, choose one —\n• Put a +1/+1 counter on ~.\n• ~ gains haste.',
+  'living weapon': () => 'When ~ enters, create a 0/0 black Phyrexian Germ creature token, then attach ~ to it.',
+  'for mirrodin!': () => 'When ~ enters, create a 2/2 red Rebel creature token, then attach ~ to it.',
+  'job select': () => 'When ~ enters, create a 1/1 colorless Hero creature token, then attach ~ to it.',
+  extort: () => 'Whenever you cast a spell, you may pay {W/B}. If you do, each opponent loses 1 life and you gain 1 life.',
+  evolve: () => 'Whenever another creature you control enters, if that creature has greater power or toughness than ~, put a +1/+1 counter on ~.',
+  training: () => 'Whenever ~ and at least one other creature with greater power attack, put a +1/+1 counter on ~.',
+  mentor: () => 'Whenever ~ attacks, put a +1/+1 counter on target attacking creature with power less than ~\'s power.',
+  melee: () => 'Whenever ~ attacks, it gets +1/+1 until end of turn.',
+  unleash: () => 'As ~ enters, you may put a +1/+1 counter on ~.\nAs long as ~ has a +1/+1 counter on it, ~ can\'t block.',
+  ingest: () => 'Whenever ~ deals combat damage to a player, that player exiles the top card of their library.',
+  dethrone: () => 'Whenever ~ attacks a player with the most life, put a +1/+1 counter on ~.',
+  exploit: () => 'When ~ enters, you may sacrifice a creature.',
+  mobilize: n => `Whenever ~ attacks, create ${n} tapped and attacking 1/1 red Warrior creature tokens. Sacrifice them at the beginning of the next end step.`,
+  firebending: n => `Whenever ~ attacks, add ${'{R}'.repeat(n)}.`,
+  modular: n => `~ enters with ${n} +1/+1 counters on it.\nWhen ~ dies, you may put its counters on target artifact creature.`,
+  graft: n => `~ enters with ${n} +1/+1 counters on it.\nWhenever another creature enters, you may move a +1/+1 counter from ~ onto that creature.`,
+  provoke: () => 'Whenever ~ attacks, you may untap target creature defending player controls. If you do, that creature blocks ~ this turn if able.',
+  increment: () => 'Whenever you cast a spell, if the amount of mana spent on it is greater than its size, put a +1/+1 counter on ~.',
+  ascend: () => 'You have the city\'s blessing as soon as you control ten permanents.',
+  'umbra armor': () => 'If enchanted creature would be destroyed, instead remove all damage from it and destroy ~.',
+  'totem armor': () => 'If enchanted creature would be destroyed, instead remove all damage from it and destroy ~.',
+  poisonous: n => `Whenever ~ deals combat damage to a player, that player gets ${nth(n)} poison counters.`,
+  rampage: n => `Whenever ~ becomes blocked, it gets +${n}/+${n} until end of turn for each creature blocking it beyond the first.`,
+  dredge: n => `If you would draw a card, you may mill ${n} cards instead. If you do, return ~ from your graveyard to your hand.`,
+  myriad: () => 'Whenever ~ attacks, for each opponent other than defending player, create a copy.',
+  enlist: () => 'As ~ attacks, you may tap an untapped creature you control without summoning sickness.',
+  'the ring tempts you': () => '',
+};
+/** Keywords the engine runs itself, or that change nothing in a two-player game. */
+export const RUNS = new Set(['flying', 'reach', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'first strike', 'double strike', 'menace', 'hexproof', 'shroud',
+  'indestructible', 'defender', 'flash', 'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'persist', 'undying', 'changeling', 'devoid', 'wither', 'cascade', 'partner', 'convoke',
+  'islandwalk', 'swampwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'ward', 'crew', 'storm', 'delve', 'improvise', 'renown', 'vanishing', 'fading', 'infect', 'toxic', 'myriad', 'split second', 'assist', 'enlist',
+  'start your engines!', 'phasing', 'conspire', 'demonstrate', 'sunburst', 'rebound', 'retrace', 'jump-start', 'cipher', 'dredge', 'soulbond', 'saddle', 'ascend', 'increment', 'umbra armor', 'totem armor', 'living metal', 'read ahead', 'casualty', 'hideaway',
+  'doctor\'s companion', 'choose a background', 'friends forever', 'partner—friends forever', 'partner—character select', 'partner—survivors', 'partner—father & son', 'double team', 'compleated', 'epic', 'undaunted', 'devour', 'tribute', 'amplify', 'ravenous', 'backup', 'bargain', 'exploit', 'nonbasic landwalk', 'landwalk', 'legendary landwalk', 'snow landwalk', 'desertwalk', 'recruit']);

@@ -31,8 +31,17 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 it('gathers every card that fits the chosen colors, and nothing else', async () => {
   expect((await api.pool(['W', 'U'])).map(d => d.name).sort()).toEqual(['Both', 'Captain', 'Rock', 'Ulla', 'Wren']);
-  expect(asked.some(u => u.includes('/r.json') || u.includes('scryfall'))).toBe(false); expect(await api.poolSize(['W', 'U'], false)).toBe(5);
+  expect(asked.some(u => u.includes('/r.json') || u.includes('scryfall'))).toBe(false); expect(await api.poolSize(['W', 'U'])).toBe(5);
 });
-it('adds by-hand cards only when asked', async () => {
-  expect((await api.commanders(['W'])).map(d => d.name)).toEqual(['Captain']); expect((await api.commanders(['W'], true)).map(d => d.name)).toEqual(['Captain', 'Odd']); expect(await api.poolSize(['W'], true)).toBe(4);
+it('keeps cards the game can’t run out of the pool, but still offers every commander', async () => {
+  expect((await api.pool(['W'])).map(d => d.name).sort()).toEqual(['Captain', 'Rock', 'Wren']); expect(await api.poolSize(['W'])).toBe(3);
+  expect((await api.commanders(['W'])).map(d => d.name)).toEqual(['Captain', 'Odd']);
+});
+it('uses the reading done ahead of time only when it’s from this version', async () => {
+  const { READER, fromRow } = await import('../src/game/rows'); expect(READER).toMatch(/^[0-9a-f]{12}$/);
+  const pre: Row = [...row('Early', 'Creature — Tester', 'Flying')] as unknown as Row; pre[12] = [[], ['haste'], {}, ['creature']];
+  expect(fromRow(pre, 'w').kw).toEqual(['flying']); expect(fromRow(pre, 'w', true)).toMatchObject({ kw: ['haste'], left: [], tags: ['creature'] });
+  const was = files['cards/index.json'] as CardIndex; files['cards/w.json'] = [pre];
+  files['cards/index.json'] = { ...was, v: READER }; expect((await api.pool(['W'])).find(d => d.name === 'Early')!.kw).toEqual(['haste']);
+  vi.resetModules(); files['cards/index.json'] = { ...was, v: 'another' }; const later = await import('../src/game/api'); expect((await later.pool(['W'])).find(d => d.name === 'Early')!.kw).toEqual(['flying']);
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CardDef } from '../engine/types';
+import { Rules } from './bits';
 
 /** Every card currently drawn somewhere, so anything marked data-def can be shown large. */
 export const drawn = new Map<string, CardDef>();
@@ -14,7 +15,7 @@ const REMIND: Record<string, string> = {
   ward: 'Costs opponents extra to target.', prowess: 'Gets +1/+1 each time you cast a noncreature spell.', convoke: 'Your creatures can tap to help pay for it.', improvise: 'Your artifacts can tap to help pay for it.', delve: 'Cards in your graveyard can help pay for it.',
   cascade: 'Casting it also casts a cheaper card from your library for free.', storm: 'Repeats for each spell cast before it this turn.', undying: 'Comes back once, bigger.', persist: 'Comes back once, smaller.', exalted: 'A creature attacking alone gets +1/+1.',
   extort: 'Pay a little on each spell to drain opponents.', skulk: 'Bigger creatures can’t block it.', fear: 'Only artifact and black creatures can block it.', intimidate: 'Only artifacts and creatures sharing its color can block it.', shadow: 'Only fights creatures with shadow.',
-  wither: 'Damages creatures with -1/-1 counters.', changeling: 'Is every creature type.', crew: 'Tap creatures with enough power to turn it into a creature.', riot: 'Enters with a +1/+1 counter or haste, your choice.', vanishing: 'Leaves when its time counters run out.', fading: 'Leaves when its fade counters run out.',
+  wither: 'Damages creatures with -1/-1 counters.', infect: 'Damages players with poison counters and creatures with -1/-1 counters.', toxic: 'Players it damages also get poison counters. Ten is a loss.', annihilator: 'When it attacks, the defender sacrifices permanents.', 'split second': 'Nothing can be played in answer to it.', rebound: 'Cast from your hand, it plays itself again next turn.', retrace: 'Can be cast from your graveyard by discarding a land.', changeling: 'Is every creature type.', crew: 'Tap creatures with enough power to turn it into a creature.', riot: 'Enters with a +1/+1 counter or haste, your choice.', vanishing: 'Leaves when its time counters run out.', fading: 'Leaves when its fade counters run out.',
 };
 
 type Shown = { d: CardDef; cid?: number; box?: DOMRect; held?: boolean };
@@ -75,4 +76,4 @@ export function Preview() {
     {(kw.length > 0 || now || d.left.length > 0) && <div className="notes">{now}{kw.map(k => <p key={k}><b>{k[0].toUpperCase() + k.slice(1)}</b> {REMIND[k]}</p>)}{d.left.length > 0 && <p><b>By hand</b> {d.left.join(' ').replace(/~/g, d.name.split(',')[0])}</p>}</div>}
   </div>;
 }
-const Plain = ({ d }: { d: CardDef }) => <div className="face tile" data-c={d.colors.length > 1 ? 'M' : d.colors[0] ?? 'C'}><strong>{d.name}</strong><small>{d.type}</small><p>{d.text}</p>{d.power !== undefined && <em>{d.power}/{d.tough}</em>}</div>;
+const Plain = ({ d }: { d: CardDef }) => <div className="face tile" data-c={d.colors.length > 1 ? 'M' : d.colors[0] ?? 'C'}><strong>{d.name}</strong><small>{d.type}</small><p><Rules text={d.text} /></p>{d.power !== undefined && <em>{d.power}/{d.tough}</em>}</div>;

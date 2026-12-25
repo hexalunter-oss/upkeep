@@ -155,12 +155,12 @@ function SignIn({ close, done }: { close: () => void; done: (me: Me) => void }) 
 }
 
 function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
-  const [cs, setCs] = useState<Color[]>([]), [format, setFormat] = useState('standard'), [byHand, setByHand] = useState(false);
+  const [cs, setCs] = useState<Color[]>([]), [format, setFormat] = useState('standard');
   const [list, setList] = useState<CardDef[] | null>(null), [all, setAll] = useState<CardDef[]>([]), [browse, setBrowse] = useState(false);
   const [busy, setBusy] = useState<{ text: string; f: number } | null>(null), [err, setErr] = useState('');
   const seed = useRef(Math.floor(Math.random() * 1e9));
   const [size, setSize] = useState<number | null>(null);
-  useEffect(() => { let on = true; void poolSize(cs, byHand).then(n => on && setSize(cs.length ? n : null)); return () => { on = false; }; }, [cs, byHand]);
+  useEffect(() => { let on = true; void poolSize(cs).then(n => on && setSize(cs.length ? n : null)); return () => { on = false; }; }, [cs]);
   const flip = (c: Color) => setCs(x => (x.includes(c) ? x.filter(y => y !== c) : x.length < 3 ? (['W', 'U', 'B', 'R', 'G'] as Color[]).filter(y => x.includes(y) || y === c) : x));
   const offer = async () => {
     setErr(''); setBusy({ text: 'Finding commanders', f: 0.4 });
@@ -170,7 +170,7 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
   const start = async (commander: CardDef) => {
     let on = true;
     setErr(''); setBusy({ text: 'Building your first deck', f: 0 });
-    try { done(await startRun({ colors: cs, format, byHand, commander, seed: seed.current, onProgress: f => on && setBusy({ text: 'Building your first deck', f }) })); } catch (e) { on = false; setErr(why(e)); setBusy(null); }
+    try { done(await startRun({ colors: cs, format, commander, seed: seed.current, onProgress: f => on && setBusy({ text: 'Building your first deck', f }) })); } catch (e) { on = false; setErr(why(e)); setBusy(null); }
   };
   if (busy) return <main className="page"><nav /><Loading f={busy.f} text={busy.text} /></main>;
   const F = FORMATS.find(f => f.id === format)!;
@@ -183,7 +183,6 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
       <div className="colors">{(['W', 'U', 'B', 'R', 'G'] as Color[]).map(c => <button key={c} aria-pressed={cs.includes(c)} aria-label={COLOR_NAME[c]} onClick={() => flip(c)}><Dot c={c} big /></button>)}</div>
       <div className="seg">{FORMATS.map(f => <button key={f.id} aria-pressed={format === f.id} onClick={() => setFormat(f.id)}>{f.name}</button>)}</div>
       <p className="soft">{F.size} cards, {F.life} life{F.size < 100 ? '. A smaller deck means you see your upgrades more often.' : '. The full-size game.'}</p>
-      <label className="check"><input id="byhand" type="checkbox" checked={byHand} onChange={e => setByHand(e.target.checked)} /><span>Include cards the game can’t run by itself<small>You’d play those parts by hand, like at a real table.</small></span></label>
       <button className="btn main" disabled={!cs.length} onClick={offer}>Choose a commander</button>
     </div> : <div className="center">
       <h1>Who’s leading?</h1>

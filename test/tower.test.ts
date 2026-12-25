@@ -26,3 +26,9 @@ describe('climbs saved in the ten-floor tower', () => {
   it('counts a finished fifth floor as a win', async () => expect(await again({ floor: 5, stage: 'boon' })).toMatchObject({ stage: 'over', won: true }));
   it('leaves an ordinary climb alone', async () => { const doors = makeDoors(climb({ floor: 2 })); expect(await again({ floor: 2, doors })).toMatchObject({ floor: 2, doors }); });
 });
+
+it('starts a floor again, at no cost, when the game has changed since it was saved', async () => {
+  const { kv } = await import('../src/game/store'), { READER } = await import('../src/game/rows'), fight = { defs: { x: { name: 'X' } } } as never;
+  await kv.set('run', { ...climb({ floor: 2, stage: 'fight', fight, seats: [], doors: makeDoors(climb({ floor: 2 })) }), read: 'older' }); expect(await load()).toMatchObject({ floor: 2, stage: 'fight', tries: 3, fight: undefined });
+  await kv.set('run', { ...climb({ floor: 2, stage: 'fight', fight, seats: [], doors: makeDoors(climb({ floor: 2 })) }), read: READER }); expect((await load())!.fight).toEqual(fight);
+});

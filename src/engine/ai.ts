@@ -15,14 +15,14 @@ export function worth(g: Game, id: number): number {
     const v = g.view(id);
     let n = Math.max(0, v.p) * 1.1 + Math.max(0, v.t) * 0.55 + 0.4;
     for (const k of v.kw) n += KW[k] ?? 0;
-    n += Math.min(3, d.ab.filter(a => a.k === 'trig' || (a.k === 'act' && !a.mana) || a.k === 'static').length * 0.8);
+    n += Math.min(3, v.ab.filter(a => a.k === 'trig' || (a.k === 'act' && !a.mana) || a.k === 'static').length * 0.8);
     if (d.tags.includes('ramp')) n += 0.8;
     if (v.cant.has('attack')) n *= 0.35;
     if (i.cmdr) n += 1.5;
     if (i.token) n -= 0.3;
     return n;
   }
-  if (d.types.includes('land')) return 1.6 + (d.ab.length > 1 ? 0.4 : 0);
+  if (d.types.includes('land')) return 2.2 + (d.ab.length > 1 ? 0.4 : 0);
   if (d.subs.includes('aura')) return d.tags.includes('removal') ? 3 : 1;
   return 1 + d.cmc * 0.7 + (d.tags.includes('anthem') ? 1.5 : 0) + (d.tags.includes('ramp') ? 0.6 : 0);
 }
@@ -33,7 +33,7 @@ export function threat(g: Game, me: number): number {
   return o.sort((a, b) => board(g, b.id) + b.hand.length * 0.5 - b.life * 0.12 - (board(g, a.id) + a.hand.length * 0.5 - a.life * 0.12))[0]?.id ?? me;
 }
 
-const reach = (g: Game, me: number) => g.bf(me).filter(x => g.def(x).types.includes('land')).length;
+const reach = (g: Game, me: number) => g.bf(me).filter(x => g.isType(x, 'land')).length;
 
 /** Score for one effect, from `me`'s side, with targets already chosen. */
 function effect(g: Game, me: number, e: Eff, c: Ctx, S: Strategy): number {
@@ -64,7 +64,36 @@ function effect(g: Game, me: number, e: Eff, c: Ctx, S: Strategy): number {
     case 'untap': return objs(e.o).reduce((s, x) => s - side(x) * (g.i(x).tapped ? 0.8 : 0), 0);
     case 'goad': return 1;
     case 'sac': return objs(e.o).reduce((s, x) => s + side(x) * worth(g, x), 0);
-    case 'copy': return objs(e.o).reduce((s, x) => s + worth(g, x), 0) * (L.tokens ?? 1);
+    case 'copy': { const l = e.o.k === 'self' ? [c.src] : objs(e.o); return l.filter(x => g.s.inst[x]).reduce((s, x) => s + (g.i(x).zone === 'bf' ? worth(g, x) : quality(g.def(x)) * 0.6 + g.def(x).cmc), 0) * (e.n === undefined ? 1 : Math.min(8, amt(e.n))) * (L.tokens ?? 1); }
+    case 'pctr': return people(e.who).reduce((s, p) => s + (e.c === 'poison' ? (p === me ? -3 : g.pctr(p, 'poison') + amt(e.n) >= 10 ? 60 : 1.6) : e.c === 'rad' ? (p === me ? -0.8 : 0.8) : p === me ? 0.7 : -0.7) * Math.max(1, amt(e.n)), 0);
+    case 'as': return people(e.who).reduce((s, p) => s + (p === me ? 1 : -1) * list(g, p, e.do, { ...c, me: p, that: me }, S), 0);
+    case 'foreach': return Math.min(8, objs(e.o).length) * 0.8;
+    case 'times': return Math.min(8, amt(e.n)) * list(g, me, e.do, c, S);
+    case 'aim': { const q = appraise(g, me, e.b, c.src, c.x); return q.v === -99 ? 0 : q.v; }
+    case 'modal': { const v = e.list.map(b => appraise(g, me, b, c.src, c.x).v).filter(v => v > -50).sort((a, b) => b - a); return v.slice(0, e.max).reduce((s, q, k) => s + (k < e.min || q > 0 ? q : 0), 0); }
+    case 'peek': case 'rest': case 'link': case 'choose': case 'seehand': case 'suspend': return e.op === 'suspend' ? 2 : 0;
+    case 'take': return (e.dest === 'bf' ? 3 : e.dest === 'hand' ? 2 : 0.3) * Math.min(4, amt(e.n)) * (e.f ? 0.7 : 1);
+    case 'dig': return 1; case 'put': return e.dest === 'bf' ? 3 : e.dest === 'hand' ? 1.8 : e.o.k === 'target' ? objs(e.o).reduce((s, x) => s + side(x) * worth(g, x), 0) : 0.2;
+    case 'exiletop': return people(e.who).reduce((s, p) => s + (p === me ? 0.2 : 0.3) * amt(e.n), 0);
+    case 'playable': return e.o?.k === 'target' ? 1.5 : 1.4;
+    case 'castnow': case 'castcopy': case 'discover': return 3; case 'freecast': return g.P(me).hand.length ? 3 : 0;
+    case 'copyspell': return 3 * (e.n === undefined ? 1 : Math.min(5, amt(e.n)));
+    case 'handto': return e.dest === 'bf' ? (g.P(me).hand.length ? 2.5 : 0) : -1.2 * amt(e.n);
+    case 'learn': return 0.6; case 'connive': return 1.6 * amt(e.n); case 'endure': return 1.5 * amt(e.n); case 'manifest': return 2.2 * amt(e.n); case 'earthbend': return 1.3 * amt(e.n);
+    case 'monarch': return people(e.who).reduce((s, p) => s + (g.s.monarch === p ? 0 : p === me ? 3 : -3), 0); case 'ring': return 1.8; case 'bless': case 'speed': return 0.8;
+    case 'win': return people(e.who).includes(me) ? 200 : -200; case 'losegame': return people(e.who).includes(me) ? -200 : 200;
+    case 'turn': return people(e.who).includes(me) ? 9 : -9; case 'combat': return g.creatures(me).length * 1.5;
+    case 'setlife': { const n = amt(e.n); return people(e.who).reduce((s, p) => s + (n - g.P(p).life) * (p === me ? 0.4 : -0.4), 0); }
+    case 'prevent': return e.o ? objs(e.o).reduce((s, x) => s + (e.by ? side(x) : -side(x)) * (g.i(x).atk >= 0 || g.i(x).blk ? 1.5 : 0.1), 0) : g.attackers().some(a => g.i(a).atk === me) ? 2 : 0.05;
+    case 'fog': return g.attackers().filter(a => g.i(a).atk === me).reduce((s, a) => s + g.view(a).p, 0) * 0.5 - (g.s.active === me ? 3 : 0);
+    case 'divide': { const r = c.tg[e.i] ?? []; const n = amt(e.n) / Math.max(1, r.length); return r.reduce((s, q) => s + ('p' in q ? (q.p === me ? -n : n * 0.4) : e.ctr ? -side(q.o) * n * 1.4 : side(q.o) * (n >= g.view(q.o).t - g.i(q.o).dmg ? worth(g, q.o) : n * 0.15)), 0); }
+    case 'dblctr': return objs(e.o).reduce((s, x) => s - side(x) * (g.i(x).ctr['+1/+1'] ?? 0) * 1.3, 0); case 'rmctr': case 'movectr': return 0.3;
+    case 'exchange': { const [a] = objs(e.a), [b] = objs(e.b); return a === undefined || b === undefined ? 0 : (side(b) > 0 ? worth(g, b) : 0) - (side(a) < 0 ? worth(g, a) : 0) + (side(a) > 0 ? worth(g, a) : 0) - (side(b) < 0 ? worth(g, b) : 0); }
+    case 'shufflein': case 'suspect': case 'uncombat': case 'phase': return objs(e.o).reduce((s, x) => s + side(x) * (e.op === 'shufflein' ? worth(g, x) * 0.9 : 0.8), 0);
+    case 'tapuntap': return objs(e.o).reduce((s, x) => s + (side(x) > 0 && !g.i(x).tapped ? 0.8 : side(x) < 0 && g.i(x).tapped ? 0.8 : -0.5), 0);
+    case 'recycle': return people(e.who).reduce((s, p) => s + (p === me ? 1 : -1) * ((e.draw === undefined ? 0 : 5) - g.P(p).hand.length) * 0.7, 0);
+    case 'flip': return (list(g, me, e.win, c, S) + list(g, me, e.lose, c, S)) / 2; case 'clash': return list(g, me, e.win, c, S) * 0.5; case 'roll': return e.table.reduce((s, r) => s + list(g, me, r.do, c, S), 0) / Math.max(1, e.table.length);
+    case 'watch': return 0.8; case 'cipher': return 3; case 'clone': return 3; case 'nocast': case 'nolife': return people(e.who).includes(me) ? -0.5 : 0.8;
     case 'life': { const n = amt(e.n); return people(e.who).reduce((s, p) => s + (e.lose ? (p === me ? -(n >= g.P(me).life ? 100 : n * (g.P(me).life < 10 ? 0.7 : 0.25)) : n >= g.P(p).life ? 60 : n * 0.45 * (L.life ?? 1)) : (p === me ? 1 : -1) * n * (g.P(p).life < 12 ? 0.5 : 0.22) * (L.life ?? 1)), 0); }
     case 'token': {
       const n = Math.min(20, amt(e.n)), t = e.tok;
@@ -80,7 +109,9 @@ function effect(g: Game, me: number, e: Eff, c: Ctx, S: Strategy): number {
         const dies = t < 0 && g.view(x).t + t - g.i(x).dmg <= 0;
         if (dies) return s + side(x) * worth(g, x) * (L.removal ?? 1);
         const live = e.forever ? 1 : mine && g.canAttack(x) ? 0.5 : g.i(x).atk >= 0 ? 0.4 : 0.04;
-        return s - side(x) * (p * 0.8 + t * 0.3 + k) * live * (L.pump ?? 1);
+        const M = e.mods; let q = p * 0.8 + t * 0.3 + k + (M?.ab?.length ? 0.8 : 0);
+        if (M?.cant?.length) q -= (M.cant.includes('blocked') ? -1.5 : 1.2) * (e.forever ? 3 : 1); if (M?.lose) q -= worth(g, x) * 0.5; if (M?.set && g.isType(x, 'creature') && typeof M.set.p === 'number') q += (M.set.p - g.view(x).p) * 0.8; else if (M?.set) q += 1.5; if (e.kw.includes('stays')) q -= worth(g, x) * 0.6;
+        return s - side(x) * q * live * (L.pump ?? 1);
       }, 0);
     }
     case 'search': return e.dest === 'bf' && e.f.any.some(a => a.types?.includes('land') || a.supers || a.subs) ? e.n * (g.P(me).turns < 6 ? 3 : 1.4) * (L.ramp ?? 1) : 2.2 * e.n;
@@ -108,8 +139,8 @@ function effect(g: Game, me: number, e: Eff, c: Ctx, S: Strategy): number {
     case 'attach': return 0.5;
     case 'exilegy': return 0.3;
     case 'wheel': return 1;
-    case 'may': return Math.max(0, list(g, me, e.do, c, S) - (e.cost?.sac ? 1.5 : 0) - (e.cost?.discard ? 1.2 : 0));
-    case 'if': return g.check(e.c, c) !== !!e.not ? list(g, me, e.do, c, S) : 0;
+    case 'may': return Math.max(0, list(g, me, e.do, c, S) - (e.cost?.sac ? 1.5 : 0) - (e.cost?.discard ? 1.2 : 0) - (e.cost?.life ?? 0) * 0.25 - (e.cost?.mana ? total(readCost(e.cost.mana)) * 0.15 : 0) - (e.cost?.energy ?? 0) * 0.3);
+    case 'if': return e.c.c === 'did' ? (e.not ? 0 : list(g, me, e.do, c, S) * 0.8) : g.check(e.c, c) !== !!e.not ? list(g, me, e.do, c, S) : e.else ? list(g, me, e.else, c, S) : 0;
     case 'unlesspay': return list(g, me, e.do, c, S) * 0.5;
     default: return 0.1;
   }
@@ -184,8 +215,9 @@ function castValue(g: Game, me: number, id: number): { v: number; x: number } {
 }
 
 function actValue(g: Game, me: number, id: number, n: number): number {
-  const a = g.def(id).ab[n] as Act, S = strat(g, me);
+  const a = g.ab(id)[n] as Act, S = strat(g, me);
   if (a.mana) return -9;
+  if (a.saddle) return g.canAttack(id) && !g.s.attackDone && g.s.active === me && g.creatures(me).filter(x => x !== id && !g.i(x).tapped && (g.i(x).sick || g.view(x).p < 2)).reduce((s, x) => s + g.view(x).p, 0) >= a.saddle ? 1.2 : -9;
   if (a.crew) return g.canAttack(id) || g.i(id).tapped || g.s.attackDone || g.s.active !== me ? -9 : 1;
   if (a.equip) {
     const from = g.creatures(me); if (!from.length || g.s.attackDone) return -9;
@@ -203,6 +235,7 @@ function actValue(g: Game, me: number, id: number, n: number): number {
   if (c.discard) v -= 1.4 * c.discard;
   if (c.discardSelf) v -= quality(g.def(id)) * 0.4 + 1;
   if (c.life) v -= c.life * (g.P(me).life < 10 ? 1 : 0.35);
+  if (c.bounce) v -= 1; if (c.energy) v -= c.energy * 0.25; if (c.exilePerm) v -= 2; if (c.exert) v -= 0.8; if (c.exileSelf) v -= worth(g, id) * 0.9; if (c.bounceSelf) v -= 1; if (c.discardAll) v -= g.P(me).hand.length * 1.2; if (c.blight) v -= 1.5; if (c.removeFrom) v -= c.removeFrom.n;
   if (c.tap && g.canAttack(id) && !g.s.attackDone && g.s.phase === 'main1') v -= g.view(id).p * 0.4;
   if (c.removeCtr) v -= 1 * c.removeCtr.n;
   return v;
@@ -216,7 +249,7 @@ function bestCarrier(g: Game, me: number): number {
 type Play = { v: number; kind: 'cast'; id: number } | { v: number; kind: 'act'; id: number; n: number };
 function plays(g: Game, me: number, instantOnly: boolean, skip: Set<string>): Play[] {
   const P = g.P(me), out: Play[] = [], S = strat(g, me);
-  const cards = [...P.hand, ...P.cmd, ...P.gy.filter(x => g.def(x).ab.some(a => a.k === 'alt')), ...P.exile.filter(x => g.i(x).playUntil >= g.s.turn)];
+  const cards = [...P.hand, ...P.cmd, ...g.elsewhere(me)];
   const noise = () => (g.rnd() - 0.5) * (1 - P.skill) * 4;
   for (const id of cards) {
     const d = g.def(id);
@@ -226,7 +259,7 @@ function plays(g: Game, me: number, instantOnly: boolean, skip: Set<string>): Pl
     const { v } = castValue(g, me, id);
     if (v > 0.6) out.push({ v: v + noise() + d.cmc * 0.35, kind: 'cast', id });
   }
-  for (const id of [...g.bf(me), ...P.hand, ...P.gy]) g.def(id).ab.forEach((a, n) => {
+  for (const id of [...g.bf(me), ...P.hand, ...P.gy]) g.ab(id).forEach((a, n) => {
     if (a.k !== 'act' || a.mana || skip.has(`a${id}.${n}`) || g.whyNotAct(me, id, n)) return;
     if (instantOnly && a.sorcery) return;
     if (a.from === 'hand' && !instantOnly && P.hand.length < 5 && reach(g, me) < 6 && !(g.def(id).cmc > reach(g, me) + 2)) return;
@@ -283,7 +316,7 @@ export function planAttack(g: Game, me: number): { id: number; at: number }[] {
     if (free + held >= f.life) return mine.map(id => ({ id, at: f.id }));
   }
   const goaded = (x: number) => g.i(x).goad >= 0;
-  const must = (x: number) => goaded(x) || g.def(x).ab.some(a => a.k === 'static' && a.s === 'mustAttack');
+  const must = (x: number) => goaded(x) || g.mustAttack(x);
   // Prefer whoever is both dangerous and open.
   const mark = (x: number) => [...foes].filter(f => foes.length === 1 || g.i(x).goad !== f.id).sort((a, b) => rate(x, b.id) - rate(x, a.id))[0]?.id ?? foes[0].id;
   const rate = (x: number, p: number) => {
@@ -395,8 +428,13 @@ export function autoAnswer(g: Game, me: number, q: Ask): any {
       const f = [...q.from];
       if (q.why === 'discard') return f.sort((a, b) => keepScore(g, me, a) - keepScore(g, me, b)).slice(0, q.min);
       if (q.why === 'sacrifice') return f.sort((a, b) => worth(g, a) - worth(g, b)).slice(0, q.min);
+      if (q.why === 'seize') return f.sort((a, b) => quality(g.def(b)) + g.def(b).cmc * 0.4 - quality(g.def(a)) - g.def(a).cmc * 0.4).slice(0, q.min);
+      if (q.why === 'look') return [];
+      if (q.why === 'copy') return f.sort((a, b) => worth(g, b) - worth(g, a)).slice(0, 1);
+      if (q.why === 'tap') return f.sort((a, b) => worth(g, a) - worth(g, b)).slice(0, Math.max(q.min, q.good && q.max ? 1 : 0));
+      if (q.why === 'exile' || q.why === 'return') return f.sort((a, b) => (g.i(a).zone === 'bf' ? worth(g, a) - (g.def(a).tags.includes('etb') ? 2 : 0) : keepScore(g, me, a)) - (g.i(b).zone === 'bf' ? worth(g, b) - (g.def(b).tags.includes('etb') ? 2 : 0) : keepScore(g, me, b))).slice(0, q.min);
       if (q.why === 'land') { const out: number[] = []; const pool = [...f]; while (out.length < q.max && pool.length) { const x = pickLand(g, me, pool); out.push(x); pool.splice(pool.indexOf(x), 1); } return out; }
-      if (q.why === 'choose') return f.sort((a, b) => (q.good ? worth(g, b) - worth(g, a) : Number(g.i(b).tapped) - Number(g.i(a).tapped) || worth(g, a) - worth(g, b))).slice(0, q.min);
+      if (q.why === 'choose') { const side = (x: number) => (g.i(x).zone === 'bf' && g.i(x).ctrl !== me ? -1 : 1), w = (x: number) => (g.i(x).zone === 'bf' ? worth(g, x) : quality(g.def(x))) * side(x); return f.sort((a, b) => (q.good ? w(b) - w(a) : side(a) - side(b) || (side(a) < 0 ? worth(g, b) - worth(g, a) : Number(g.i(b).tapped) - Number(g.i(a).tapped) || worth(g, a) - worth(g, b)))).slice(0, q.min || (q.max && (q.good ? w(f[0]) > 0 : side(f[0]) < 0) ? q.max : 0)); }
       return f.sort((a, b) => keepScore(g, me, b) + quality(g.def(b)) - keepScore(g, me, a) - quality(g.def(a))).slice(0, q.max);
     }
     case 'yes': {
@@ -405,6 +443,13 @@ export function autoAnswer(g: Game, me: number, q: Ask): any {
       try { return list(g, me, q.body.do, c, strat(g, me)) > -0.5; } catch { return true; }
     }
     case 'mode': {
+      if (q.ways) {
+        // Whichever way does the most for its cost. Dearer ways are usually stronger, face down is a last resort.
+        const v = (w: NonNullable<typeof q.ways>[number]) => (w.way === 'down' ? 0.5 : w.free || w.way === 'free' ? 9 : ['overload', 'awaken', 'bestow', 'escape', 'emerge'].includes(w.way) ? 5 : w.way === '' ? 4 : w.way === 'evoke' ? 1.5 : ['spectacle', 'surge', 'prowl', 'freerunning', 'instead', 'web-slinging'].includes(w.way) ? 4.5 : 3) - total(readCost(w.mana || '')) * 0.05 - (w.extra?.sac ? 1 : 0);
+        return [q.ways.map((w, i) => ({ i, v: v(w) })).sort((a, b) => b.v - a.v)[0].i];
+      }
+      if (q.hint === 'mine') { const own = [...g.P(me).hand, ...g.P(me).cmd, ...g.creatures(me)]; const at = q.labels.map(l => colorOf(l) ?? (/^\{([WUBRG])\}/.exec(l)?.[1])), n = at.map(c => own.reduce((s, x) => s + readCost(g.def(x).mana).pips.filter(p => !!c && p.includes(c)).length, 0)); return [n.indexOf(Math.max(...n))]; }
+      if (q.hint === 'type' || q.hint === 'split') return [0];
       if (!q.list.length) {
         // Naming a color: whichever one is pointed at us right now.
         const at = q.labels.map(l => colorOf(l)); if (!at[0]) return [0];
@@ -436,13 +481,13 @@ export class Bot implements Agent {
       if (!best) return;
       const ok = best.kind === 'cast' ? await g.cast(me, best.id) : await g.activate(me, best.id, best.n);
       if (!ok) skip.add(best.kind === 'cast' ? 'c' + best.id : `a${best.id}.${best.n}`);
-      else if (best.kind === 'act' && !(g.def(best.id).ab[best.n] as Act)?.cost.mana) skip.add(`a${best.id}.${best.n}`);
+      else if (best.kind === 'act' && (!(g.ab(best.id)[best.n] as Act | undefined)?.cost?.mana)) skip.add(`a${best.id}.${best.n}`);
       else if (best.kind === 'act' && n > 12) skip.add(`a${best.id}.${best.n}`);
     }
   }
   private async lands(g: Game, me: number) {
     for (let n = 0; n < 5; n++) {
-      const from = [...g.P(me).hand, ...g.P(me).exile].filter(h => g.def(h).types.includes('land') && !g.whyNot(me, h));
+      const from = [...g.P(me).hand, ...g.elsewhere(me)].filter(h => g.def(h).types.includes('land') && !g.whyNot(me, h));
       if (!from.length) return;
       await g.playLand(me, pickLand(g, me, from));
     }
@@ -451,10 +496,12 @@ export class Bot implements Agent {
     await this.lands(g, me);
     await this.spend(g, me, false);
     await this.lands(g, me);
-    if (!g.s.attackDone) {
+    for (let n = 0; n < 5 && !g.s.attackDone; n++) {
       await g.startCombat();
       const a = planAttack(g, me);
-      if (a.length) await g.attack(me, a);
+      if (!a.length) break;
+      await g.attack(me, a);
+      if (g.s.over) return;
     }
     g.s.phase = 'main2';
     await this.lands(g, me);
@@ -473,12 +520,15 @@ export class Bot implements Agent {
 
   async window(g: Game, me: number, when: Step) {
     const P = g.P(me), S = strat(g, me);
-    if (P.skill < 0.25 || g.s.over || when === 'upkeep' || when === 'draw' || when === 'combat') return;
+    if (P.skill < 0.25 || g.s.over || when === 'upkeep' && g.s.active !== me || when === 'draw' || when === 'combat') return;
+    if (when === 'upkeep') { await this.spend(g, me, true, 1.5); return; }
     if (when === 'end') {
       const live = g.alive().map(p => p.id), after = live[(live.indexOf(g.s.active) + 1) % live.length];
       if (after === me) await this.spend(g, me, true, 0.8);
       return;
     }
+    // Ninjas come out once an attacker has got through.
+    if (when === 'blocks' && g.s.active === me && g.attackers().some(a => !g.i(a).blocked)) { const h = P.hand.find(x => g.def(x).ab.some((a, n) => a.k === 'act' && a.way === 'ninjutsu' && !g.whyNotAct(me, x, n)) || (g.def(x).ab.some(a => a.k === 'alt' && a.step === 'blocks') && !g.whyNot(me, x))); if (h !== undefined) { const n = g.def(h).ab.findIndex((a, k) => a.k === 'act' && a.way === 'ninjutsu' && !g.whyNotAct(me, h, k)); if (n >= 0) await g.activate(me, h, n); else await g.cast(me, h, { way: 'sneak' }); return; } }
     if (when === 'attacks') { if (g.attackers().some(a => g.i(a).atk === me)) await this.spend(g, me, true, S.patient ? 2.2 : 3); return; }
     // A combat trick, if it changes how a fight ends.
     const tricks = P.hand.filter(h => g.def(h).tags.includes('trick') && g.def(h).types.includes('instant') && !g.whyNot(me, h));

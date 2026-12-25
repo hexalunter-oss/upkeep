@@ -19,6 +19,7 @@ import { createGunzip } from 'node:zlib';
 import { fromApi, type ApiCard } from '../src/engine/cards.ts';
 import { fromRow, key, toRow, type CardIndex, type FitFile, type Row } from '../src/game/rows.ts';
 import { compat, type Item, type Tag } from './compat.mts';
+import { readerStamp } from './reader.mts';
 
 const OUT = 'dist/cards', AGENT = { 'User-Agent': 'commander-tower-game/1.0', Accept: 'application/json;q=0.9,*/*;q=0.8' };
 type Full = ApiCard & { legalities?: Record<string, string>; games?: string[]; set_type?: string; oracle_id?: string; keywords?: string[] };
@@ -47,7 +48,7 @@ const usable = (c: Full) => c.legalities?.commander === 'legal' && (c.games?.inc
   && !/Planeswalker|Battle|Saga/.test(c.type_line ?? '') && !['funny', 'memorabilia', 'token'].includes(c.set_type ?? '');
 
 const auto = new Map<string, Row[]>(), more = new Map<string, Row[]>(), basics: Row[] = [], names = new Set<string>(), items: Item[] = [];
-let seen = 0, odd = 0;
+let seen = 0, odd = 0, hand = 0;
 for await (const line of createInterface({ input: await source('oracle_cards', files[0]), crlfDelay: Infinity })) {
   if (!line.startsWith('{')) continue;
   const c = JSON.parse(line) as Full; seen++;
@@ -60,12 +61,14 @@ for await (const line of createInterface({ input: await source('oracle_cards', f
   if (/^Basic Land/.test(c.type_line ?? '') && !/Snow/.test(c.type_line ?? '')) { basics.push(row); continue; }
   const d = fromApi(c), to = d.left.length ? more : auto, k = key(c.color_identity ?? []);
   if (item) { item.pick = !d.left.length; item.lead = d.types.includes('creature') && (d.supers.includes('legendary') || /can be your commander/i.test(d.text)); }
-  to.set(k, [...(to.get(k) ?? []), row]);
+  // What the game can't run by itself stays out, except commanders: you pick those knowing what's left to you.
+  if (d.left.length) { hand++; if (!item?.lead) continue; } else row.push([d.ab, d.kw, d.kwN, d.tags]);
+  if (to.has(k)) to.get(k)!.push(row); else to.set(k, [row]);
 }
 
 const total = names.size, runs = [...auto.values()].reduce((n, l) => n + l.length, 0);
 // Something is badly wrong with the file or the reader if these drop. Better to keep the site as it was.
-if (total < 20_000 || runs < 6_000 || basics.length < 5 || odd > total / 20) throw new Error(`Only ${total} cards (${runs} automatic, ${basics.length} basics, ${odd} without the usual pictures) out of ${seen}. Not publishing that.`);
+if (total < 20_000 || runs < 18_000 || basics.length < 5 || odd > total / 20) throw new Error(`Only ${total} cards (${runs} automatic, ${basics.length} basics, ${odd} without the usual pictures) out of ${seen}. Not publishing that.`);
 const [sample] = auto.get('w')!; if (fromRow(sample, 'w').left.length) throw new Error('A card changed on its way through the file.');
 
 await mkdir(OUT, { recursive: true });
@@ -92,5 +95,5 @@ for (const k of Object.keys(counts)) {
   await writeFile(`${OUT}/${k}-fit.json`, JSON.stringify(out));
 }
 if (led < 1500) throw new Error(`Only found pairings for ${led} commanders. Not publishing that.`);
-await writeFile(`${OUT}/index.json`, JSON.stringify({ at: new Date().toISOString().slice(0, 10), counts, basics } satisfies CardIndex));
-console.log(`${total} cards from ${seen}: ${runs} run by themselves (${Math.round(100 * runs / total)}%), ${total - runs - basics.length} partly by hand, ${odd} skipped for missing pictures. Pairings for ${led} commanders.`);
+await writeFile(`${OUT}/index.json`, JSON.stringify({ at: new Date().toISOString().slice(0, 10), v: readerStamp(), counts, basics } satisfies CardIndex));
+console.log(`${total} cards from ${seen}: ${runs} run by themselves (${Math.round(100 * runs / total)}%), ${hand} left out, ${odd} skipped for missing pictures. Pairings for ${led} commanders.`);

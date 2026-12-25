@@ -1,3 +1,4 @@
+import { LONG, RUNS } from './keywords';
 import { parseCard } from './parse';
 import type { Ability, Body, CardDef, Color, Eff, TokenSpec } from './types';
 
@@ -9,58 +10,38 @@ export interface ApiCard {
   card_faces?: { name: string; mana_cost?: string; type_line?: string; oracle_text?: string; power?: string; toughness?: string; colors?: string[]; image_uris?: Record<string, string>; artist?: string }[];
 }
 
-/** Keywords that are really shorthand for a sentence, spelled out so the same reader handles them. */
-const LONG: Record<string, (n: number) => string> = {
-  prowess: () => 'Whenever you cast a noncreature spell, ~ gets +1/+1 until end of turn.',
-  exalted: () => 'Whenever a creature you control attacks alone, it gets +1/+1 until end of turn.',
-  annihilator: n => `Whenever ~ attacks, defending player sacrifices ${n} permanents.`,
-  afterlife: n => `When ~ dies, create ${n} 1/1 white and black Spirit creature tokens with flying.`,
-  bushido: n => `Whenever ~ blocks or becomes blocked, it gets +${n}/+${n} until end of turn.`,
-  fabricate: n => `When ~ enters, choose one —\n• Put ${n} +1/+1 counters on ~.\n• Create ${n} 1/1 colorless Servo artifact creature tokens.`,
-  soulshift: n => `When ~ dies, you may return target Spirit card with mana value ${n} or less from your graveyard to your hand.`,
-  bloodthirst: n => `~ enters with ${n} +1/+1 counters on it if an opponent lost life this turn.`,
-  afflict: n => `Whenever ~ becomes blocked, defending player loses ${n} life.`,
-  frenzy: n => `Whenever ~ attacks and isn't blocked, it gets +${n}/+0 until end of turn.`,
-  flanking: () => 'Whenever ~ becomes blocked by a creature, that creature gets -1/-1 until end of turn.',
-  'battle cry': () => 'Whenever ~ attacks, other attacking creatures you control get +1/+0 until end of turn.',
-  riot: () => 'When ~ enters, choose one —\n• Put a +1/+1 counter on ~.\n• ~ gains haste.',
-  'living weapon': () => 'When ~ enters, create a 0/0 black Phyrexian Germ creature token, then attach ~ to it.',
-  'for mirrodin!': () => 'When ~ enters, create a 2/2 red Rebel creature token, then attach ~ to it.',
-  extort: () => 'Whenever you cast a spell, you may pay {W/B}. If you do, each opponent loses 1 life and you gain 1 life.',
-};
-const RUNS = new Set(['flying', 'reach', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'first strike', 'double strike', 'menace', 'hexproof', 'shroud',
-  'indestructible', 'defender', 'flash', 'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'persist', 'undying', 'changeling', 'devoid', 'wither', 'cascade', 'partner', 'convoke',
-  'islandwalk', 'swampwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'ward', 'crew', 'storm', 'delve', 'improvise', 'renown', 'vanishing', 'fading', ...Object.keys(LONG)]);
+/** What reading a card's rules text comes to. Worked out ahead of time for the published card files. */
+export type Reading = [ab: Ability[], kw: string[], kwN: Record<string, number>, tags: string[]];
 
 export function makeDef(a: {
   id: string; name: string; mana: string; cmc: number; type: string; text: string; power?: string; tough?: string; loyalty?: string;
   colors: Color[]; ci: Color[]; rarity?: string; rank?: number; img?: string; imgSmall?: string; imgBig?: string; uri?: string; token?: boolean;
-}): CardDef {
+}, done?: Reading): CardDef {
   const [front, back = ''] = a.type.split(' — ');
   const words = front.toLowerCase().split(/\s+/);
   const supers = words.filter(w => ['legendary', 'basic', 'snow', 'world', 'kindred', 'token'].includes(w));
   const types = words.filter(w => !supers.includes(w));
-  const p = parseCard(a.name, a.type, a.text);
+  const p = done ? { ab: done[0], kw: done[1], kwN: done[2], left: [] } : parseCard(a.name, a.type, a.text, a.mana);
   const left = [...p.left];
-  for (const k of p.kw) {
+  if (!done) for (const k of p.kw) {
     // Shorthand whose wording needs an action no sentence spells out.
-    if (k === 'renown') p.ab.push({ k: 'trig', on: [{ e: 'hits', self: true }], cond: undefined, text: `Renown ${p.kwN[k]}`, targets: [], do: [{ op: 'if', c: { c: 'monstrous' }, not: true, do: [{ op: 'ctr', o: { k: 'self' }, kind: '+1/+1', n: p.kwN[k] }, { op: 'monstrous' }] }] });
+    if (k === 'renown') p.ab.push({ k: 'trig', on: [{ e: 'hits', self: true }], text: `Renown ${p.kwN[k]}`, targets: [], do: [{ op: 'if', c: { c: 'monstrous' }, not: true, do: [{ op: 'ctr', o: { k: 'self' }, kind: '+1/+1', n: p.kwN[k] }, { op: 'monstrous' }] }] });
     if (k === 'vanishing' || k === 'fading') { const c = k === 'fading' ? 'fade' : 'time'; p.ab.push({ k: 'static', s: 'etbCounters', n: p.kwN[k], counter: c }, { k: 'trig', on: [{ e: 'upkeep', who: 'you' }], text: `${k[0].toUpperCase() + k.slice(1)} ${p.kwN[k]}`, targets: [], do: [{ op: 'tick', c }] }); }
-    if (LONG[k]) p.ab.push(...parseCard(a.name, a.type, LONG[k](p.kwN[k] ?? 1)).ab);
-    else if (!RUNS.has(k) && !k.startsWith('protection')) left.push(k);
+    if (RUNS.has(k) || k.startsWith('protection') || k.startsWith('hexproof from')) continue;
+    if (LONG[k]) { const q = parseCard('\u0001', a.type, LONG[k](p.kwN[k] ?? 1)); p.ab.push(...q.ab); if (q.left.length) left.push(k); }
+    else if (k !== 'renown') left.push(k);
   }
-  if (types.includes('planeswalker') || types.includes('battle')) left.push('Loyalty and defense abilities');
-  if (a.power && !/^-?\d+$/.test(a.power) && !p.ab.some(x => x.k === 'static' && x.s === 'cda')) left.push('Variable power');
-  if (/\/P\}/.test(a.mana)) left.push('Phyrexian mana');
+  if (done) { /* only cards that were read completely come this way */ } else if (types.includes('planeswalker') || types.includes('battle')) left.push('Loyalty and defense abilities');
+  if (!done && a.power && !/^-?\d+$/.test(a.power) && !p.ab.some(x => x.k === 'static' && x.s === 'cda')) left.push('Variable power');
   // Cards about things this game leaves out would run, but never do anything.
-  if (/\bSagas?\b|(?<!or )(?<!and )\bplaneswalkers? (cards?|spells?|you control)\b/.test(a.text)) left.push('Sagas and planeswalkers');
+  if (!done && /\bSagas?\b|(?<!or )(?<!and )(?<!non)\bplaneswalkers? (cards?|spells?|you control)\b/.test(a.text.replace(/\([^)]*\)/g, ''))) left.push('Sagas and planeswalkers');
   const d: CardDef = {
     id: a.id, name: a.name, mana: a.mana, cmc: a.cmc, type: a.type, types, subs: back.toLowerCase().split(/\s+/).filter(Boolean), supers,
     text: a.text, power: a.power, tough: a.tough, loyalty: a.loyalty, colors: a.colors, ci: a.ci, kw: p.kw, kwN: p.kwN,
     rarity: a.rarity ?? 'common', rank: a.rank ?? 99999, img: a.img ?? '', imgSmall: a.imgSmall ?? '', imgBig: a.imgBig ?? '', uri: a.uri ?? '',
-    ab: p.ab, left, tags: [], token: a.token,
+    ab: p.ab, left, tags: done?.[3] ?? [], token: a.token,
   };
-  d.tags = tagsOf(d);
+  if (!done) d.tags = tagsOf(d);
   return d;
 }
 

@@ -81,3 +81,15 @@ it('stops for abilities only you can carry out, with the tools to do it', async 
   const id = put(t, 0, odd, true); t.play(id); await until(() => t.prompt?.t === 'window'); expect(t.prompt).toMatchObject({ when: 'hand', src: id });
   const n = t.g.P(0).hand.length; t.hand(g => g.draw(0, 1), 'You draw by hand'); expect(t.g.P(0).hand.length).toBe(n + 1); t.pass(); await vi.advanceTimersByTimeAsync(2000); expect(t.busy).toBe(false); expect(t.myTurn).toBe(true);
 });
+it('uses cards from outside the hand, and abilities in it', async () => {
+  put(t, 0, L.R); put(t, 0, L.R); const cyc = put(t, 0, card('Spare', '{6}{R}', 'Creature — Tester', 'Cycling {1}{R}', '5/5'), true), back = card('Returner', '{4}{R}', 'Creature — Tester', '{1}{R}: Return this card from your graveyard to your hand.', '1/1'), id = put(t, 0, back, true); t.g.move(id, 'gy');
+  expect(t.g.whyNot(0, cyc)).not.toBeNull(); expect(t.acts(cyc).length).toBe(1); expect(t.reach).toContain(id);
+  const n = t.g.P(0).hand.length; t.use(cyc, t.acts(cyc)[0]); await until(() => !t.busy); expect(t.g.i(cyc).zone).toBe('gy'); expect(t.g.P(0).hand.length).toBe(n); expect(t.reach).not.toContain(id);
+});
+it('stops once blocks are set if a Ninja could slip in', async () => {
+  put(t, 0, L.U ?? L.R); put(t, 0, L.U ?? L.R); const cub = put(t, 0, card('Cub', '{0}', 'Creature — Tester', '', '1/1')); const nin = put(t, 0, card('Quiet One', '{7}', 'Creature — Ninja', 'Ninjutsu {2}', '4/1'), true); for (const x of t.g.creatures(1)) t.g.move(x, 'exile');
+  t.toggleAttack(cub, 1); t.strike(); await until(() => t.prompt?.t === 'window' || !t.busy); expect(t.prompt).toMatchObject({ t: 'window', when: 'blocks' });
+});
+it('says so when something has to attack, then lets the turn end', async () => {
+  const mad = put(t, 0, card('Hothead', '{0}', 'Creature — Tester', 'This creature attacks each combat if able.', '2/2')); t.end(); expect(t.myTurn).toBe(true); expect([...t.attack.keys()]).toEqual([mad]); t.cancel(); t.end(); expect(t.idle).toBe(false);
+});

@@ -106,11 +106,22 @@ export class Table implements Agent {
     if (PREFS.stops === 'never' || this.passing === this.g.s.turn || this.dead || !this.canRespond) return;
     return new Promise(res => { this.prompt = { t: 'window', when, item, done: () => { this.prompt = null; this.bump(); res(); } }; this.bump(); });
   }
-  /** Something you could do right now: an instant or flash card you can pay for, or with every stop on, an ability. */
+  /** Something you could do right now: a card you can pay for, or with every stop on, an ability. */
   get canRespond(): boolean {
-    const g = this.g, P = g.P(ME);
-    if ([...P.hand, ...P.cmd].some(h => { const d = g.def(h); return (d.types.includes('instant') || d.kw.includes('flash')) && !g.whyNot(ME, h); })) return true;
-    return PREFS.stops === 'always' && g.bf(ME).some(id => g.def(id).ab.some((a, n) => a.k === 'act' && !a.mana && !a.from && !g.whyNotAct(ME, id, n)));
+    const g = this.g, P = g.P(ME), every = PREFS.stops === 'always';
+    if ([...P.hand, ...P.cmd, ...g.elsewhere(ME)].some(h => !g.whyNot(ME, h))) return true;
+    return [...g.bf(ME), ...P.hand, ...P.gy].some(id => this.acts(id).some(n => every || this.now(id, n)));
+  }
+  /** An ability that only works at this very moment, like a Ninja slipping in once blocks are set. */
+  private now(id: number, n: number) { const a = this.g.ab(id)[n]; return a.k === 'act' && !!a.step && a.step !== 'combat'; }
+  /** Which of a card's abilities you could use right now from where it is, mana abilities aside. */
+  acts(id: number): number[] { const g = this.g; return g.ab(id).flatMap((a, n) => (a.k === 'act' && !a.mana && !g.whyNotAct(ME, id, n) ? [n] : [])); }
+  /** Cards outside your hand that are yours to use: ones you may cast from elsewhere, abilities waiting in your graveyard, and anything suspended. */
+  get reach(): number[] {
+    const g = this.g, P = g.P(ME), on = this.free && (this.myTurn || this.prompt?.t === 'window');
+    const out = g.elsewhere(ME).filter(x => g.i(x).zone === 'exile' || !g.whyNot(ME, x));
+    if (on) out.push(...P.gy.filter(x => this.acts(x).length));
+    return [...new Set([...out, ...P.exile.filter(x => g.i(x).hold !== undefined && g.i(x).ctr.time > 0)])];
   }
   async respond(g: Game, _: number, item: StackItem) {
     if (item.by === ME || item.countered) return;
@@ -121,10 +132,11 @@ export class Table implements Agent {
   }
   async window(g: Game, _: number, when: Step) {
     const every = PREFS.stops === 'always';
-    if ((when === 'upkeep' || when === 'draw' || when === 'combat') && !every) return;
+    const due = !every && [...g.bf(ME), ...g.P(ME).hand].some(id => this.acts(id).some(n => this.now(id, n)));
+    if ((when === 'upkeep' || when === 'draw' || when === 'combat') && !every && !due) return;
     if (when === 'attacks' && !every && !g.attackers().some(a => g.i(a).atk === ME)) return;
     // Once blocks are set, only stop if one of your creatures is in the fight.
-    if (when === 'blocks' && !every && !g.fighters().some(f => g.i(f).ctrl === ME && (g.i(f).blk || g.i(f).blocked))) return;
+    if (when === 'blocks' && !every && !due && !g.fighters().some(f => g.i(f).ctrl === ME && (g.i(f).blk || g.i(f).blocked))) return;
     await this.hold(when);
   }
   /** One of your cards did something only you can carry out. Everything stops, with the tools to hand, until you say it's done. */
@@ -182,7 +194,7 @@ export class Table implements Agent {
   get usable(): Map<number, { n: number; tap: boolean; mana?: string }> {
     const out = new Map<number, { n: number; tap: boolean; mana?: string }>(), g = this.g;
     if (!this.free || !(this.myTurn || this.prompt?.t === 'window')) return out;
-    for (const id of g.bf(ME)) g.def(id).ab.forEach((a, n) => {
+    for (const id of g.bf(ME)) g.ab(id).forEach((a, n) => {
       if (a.k !== 'act' || a.mana || a.from || (a.equip && g.i(id).attached) || g.whyNotAct(ME, id, n)) return;
       const was = out.get(id), tap = !!a.cost.tap; if (!was || (tap && !was.tap)) out.set(id, { n, tap, mana: a.cost.mana });
     });
@@ -195,10 +207,19 @@ export class Table implements Agent {
   concede() { this.hand(g => { g.P(ME).life = 0; }, 'You concede'); }
   attackAll() { for (const x of this.ready) if (this.g.view(x).p > 0) this.attack.set(x, this.aimAt); this.bump(); }
   strike() {
+    for (const x of this.driven) if (!this.attack.has(x)) this.attack.set(x, this.aimAt);
     const decl = [...this.attack].map(([id, at]) => ({ id, at })); this.attack.clear();
     void this.act(async () => { await this.g.startCombat(); await this.g.attack(ME, decl.filter(d => this.g.canAttack(d.id))); });
   }
-  end() { if (this.myTurn && this.free) this.endTurn?.(); }
+  /** Your creatures that have to attack if they can. */
+  get driven(): number[] { return this.ready.filter(x => this.g.mustAttack(x)); }
+  private told = 0;
+  end() {
+    if (!this.myTurn || !this.free) return;
+    const go = this.driven;
+    if (go.length && this.told !== this.g.s.turn) { this.told = this.g.s.turn; for (const x of go) this.attack.set(x, this.aimAt); this.say(`${go.length > 1 ? `${go.length} of your creatures have` : `${this.g.def(go[0]).name} has`} to attack this turn`); return; }
+    this.endTurn?.();
+  }
 
   /** Tapping a thing while a question about it is open. Returns whether it was used up. */
   choose(r: Ref): boolean {

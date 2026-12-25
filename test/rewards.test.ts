@@ -11,7 +11,7 @@ beforeEach(async () => { vi.resetModules(); vi.stubGlobal('location', { protocol
 afterEach(() => vi.unstubAllGlobals());
 
 const door = { foes: [], twist: 'none', picks: 4, boss: false, hard: true } as Door;
-const climb = (o: Partial<Run> = {}) => ({ v: 1, seed: 11, colors: ['W', 'G'], format: 'short', stage: 'reward', floor: 1, tries: 3, boons: [], door: 0, rerolls: 1, goalMet: true, byHand: false, deck: [], side: [], offers: [], doors: [door], commander: { name: 'Cap', type: 'Legendary Creature', text: '', mana: '', colors: [], ci: ['G'], tags: [], subs: [], types: [], supers: [], ab: [], kw: [] }, ...o }) as unknown as Run;
+const climb = (o: Partial<Run> = {}) => ({ v: 1, seed: 11, colors: ['W', 'G'], format: 'short', stage: 'reward', floor: 1, tries: 3, boons: [], door: 0, rerolls: 1, goalMet: true, deck: [], side: [], offers: [], doors: [door], commander: { name: 'Cap', type: 'Legendary Creature', text: '', mana: '', colors: [], ci: ['G'], tags: [], subs: [], types: [], supers: [], ab: [], kw: [] }, ...o }) as unknown as Run;
 const shown = (x: Run) => x.offers.flatMap(o => o.cards.map(d => d.name));
 
 describe('rewards', () => {
@@ -77,7 +77,7 @@ describe('perfect matches', () => {
 });
 
 describe('starting decks', () => {
-  const start = async (seed: number) => { const { pool } = await import('../src/game/api'); const commander = { ...climb().commander, ci: ['G'] } as Run['commander']; await pool(['G']); return r.startRun({ colors: ['G'], format: 'standard', byHand: false, commander, seed }); };
+  const start = async (seed: number) => { const { pool } = await import('../src/game/api'); const commander = { ...climb().commander, ci: ['G'] } as Run['commander']; await pool(['G']); return r.startRun({ colors: ['G'], format: 'standard', commander, seed }); };
   const spells = (x: Run) => x.deck.filter(d => !r.isLand(d));
   it('hint at the commander’s plan and leave the rest to find', async () => {
     size = 900; for (let seed = 1; seed <= 6; seed++) { const run = await start(seed), n = run.deck.filter(d => r.bond(d, run.commander) > 0).length; expect(run.deck.length).toBe(59); expect(n).toBeGreaterThan(0); expect(n).toBeLessThanOrEqual(5); }

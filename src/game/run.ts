@@ -5,6 +5,7 @@ import { fit, quality, STRATEGIES, type Strategy } from '../engine/strategy';
 import type { CardDef, Color, State } from '../engine/types';
 import { basics, commanders, matches, pool } from './api';
 import type { Me } from './google';
+import { READER } from './rows';
 import { kv } from './store';
 
 /** Floors in the tower. Every floor is you against one opponent. */
@@ -17,7 +18,7 @@ export interface Goal { id: string; n: number }
 /** `perfect` names the card that was made for this commander, when a set has one, and `why` says how. */
 export interface Offer { cards: CardDef[]; rare: boolean; perfect?: string; why?: string }
 export interface Run {
-  v: 1; seed: number; colors: Color[]; format: string; byHand: boolean;
+  v: 1; seed: number; colors: Color[]; format: string;
   commander: CardDef; deck: CardDef[]; side: CardDef[];
   floor: number; tries: number; boons: string[];
   stage: 'doors' | 'fight' | 'reward' | 'boon' | 'over';
@@ -28,6 +29,8 @@ export interface Run {
   seen?: string[];
   /** How many rewards this floor started with, and the names of every card taken so far. */
   dealt?: number; kept?: string[];
+  /** Which version of the rules engine saved this. */
+  read?: string;
   /** Floors since a perfect match last turned up. The longer it's been, the likelier the next. */
   dry?: number;
 }
@@ -107,7 +110,7 @@ export const bondWhy = (d: CardDef, commander: CardDef): string | undefined => b
 /** A commander with a single part the game can't do, but knows when to ask you for. */
 export const guided = (d: CardDef) => d.left.length === 1 && d.ab.some(a => (a.k === 'trig' || a.k === 'act') && a.do.some(e => e.op === 'byhand'));
 /** Every commander of exactly these colors, best known first. */
-export const allCommanders = async (cs: Color[]) => (await commanders(cs, true)).sort((a, b) => a.rank - b.rank);
+export const allCommanders = async (cs: Color[]) => (await commanders(cs)).sort((a, b) => a.rank - b.rank);
 /** Three commanders that differ from each other: two the game runs completely, and one well-known one that needs a hand. */
 export async function offerCommanders(cs: Color[], seed: number, not: string[] = []): Promise<CardDef[]> {
   const every = (await allCommanders(cs)).filter(d => !not.includes(d.name)), auto = every.filter(ready), help = every.filter(guided).slice(0, 40);
@@ -122,7 +125,7 @@ export async function offerCommanders(cs: Color[], seed: number, not: string[] =
 }
 
 /** How much of a first deck already suits the commander, and how loosely the rest is put together. */
-const START = { hints: 0.08, half: 0.5, uncommon: 0.3, spread: 6 };
+const START = { hints: 0.08, half: 0.5, uncommon: 0.3, spread: 6, quick: 0.08 };
 /**
  * A first deck to improve on: plain cards with a sound curve, plus a few that hint at what the commander wants.
  * The rest comes from a random half of what's out there and isn't chosen for the commander, so no two climbs start alike
@@ -134,16 +137,22 @@ function starter(cards: CardDef[], commander: CardDef, basic: Record<string, Car
   const hints = new Set(some(r, plain.filter(d => !isLand(d) && suits(d)), Math.round(size * START.hints)));
   const mixed = plain.filter(d => isLand(d) || hints.has(d) || (!suits(d) && r() < START.half));
   const enough = [mixed, plain].find(l => l.filter(d => !isLand(d)).length >= size * 1.2) ?? cards.filter(d => ready(d) && d.rarity !== 'mythic');
-  return buildDeck(enough, commander, basic, size, lean(commander), r, START.spread, d => (hints.has(d) ? 50 : 0) - synergy(d, commander));
+  const build = () => buildDeck(enough, commander, basic, size, lean(commander), r, START.spread, d => (hints.has(d) ? 50 : 0) - synergy(d, commander));
+  // Always something to do on an opponent's turn.
+  const quick = (d: CardDef) => d.types.includes('instant'), deck = build(), short = Math.round(size * START.quick) - deck.cards.filter(quick).length;
+  if (short <= 0) return deck;
+  const had = new Set(deck.cards); for (const d of deck.cards) if (quick(d)) hints.add(d);
+  for (const d of some(r, enough.filter(d => quick(d) && !had.has(d) && d.cmc <= 4), short)) hints.add(d);
+  return build();
 }
 
-export async function startRun(o: { colors: Color[]; format: string; byHand: boolean; commander: CardDef; seed: number; onProgress?: (f: number) => void }): Promise<Run> {
+export async function startRun(o: { colors: Color[]; format: string; commander: CardDef; seed: number; onProgress?: (f: number) => void }): Promise<Run> {
   const fmt = FORMATS.find(f => f.id === o.format)!;
   const [cards, basic] = await Promise.all([pool(o.colors, { deep: true, onProgress: o.onProgress }), basics(), meet(o.commander)]);
   const r = rngFrom(o.seed);
   const deck = starter(cards, o.commander, basic, fmt.size, r);
   const run: Run = {
-    v: 1, seed: o.seed, colors: o.colors, format: o.format, byHand: o.byHand, commander: o.commander, deck: deck.cards, side: [], floor: 1, tries: 3, boons: [], stage: 'doors',
+    v: 1, seed: o.seed, colors: o.colors, format: o.format, commander: o.commander, deck: deck.cards, side: [], floor: 1, tries: 3, boons: [], stage: 'doors',
     doors: [], door: 0, offers: [], rerolls: 1, goalMet: false, won: false, boonOffer: [], taken: 0, startedAt: Date.now(),
   };
   run.doors = makeDoors(run);
@@ -237,7 +246,7 @@ const names = (l: Offer[]) => l.flatMap(o => o.cards.map(d => d.name));
 /** Slips one of the commander's best matches into a set, in place of the card most like it. Says whether there was one. */
 async function perfect(run: Run, offers: Offer[], r: Rng): Promise<boolean> {
   const m = await meet(run.commander), skip = new Set([...(run.seen ?? []), ...names(offers), ...[run.commander, ...run.deck, ...run.side].map(d => d.name)]);
-  const best = (await pool(run.colors, { deep: true, byHand: run.byHand })).filter(d => !isLand(d) && ready(d) && !skip.has(d.name) && (m.get(d.name)?.place ?? 99) < 30);
+  const best = (await pool(run.colors, { deep: true })).filter(d => !isLand(d) && ready(d) && !skip.has(d.name) && (m.get(d.name)?.place ?? 99) < 30);
   const sets = offers.filter(o => !o.cards.every(isLand)); if (!best.length || !sets.length) return false;
   // Of four likely ones, whichever suits the commander best. Raw stats don't come into it.
   const card = some(r, best, 4).sort((a, b) => m.get(a.name)!.place - m.get(b.name)!.place)[0], set = pick(r, sets);
@@ -265,9 +274,9 @@ export async function redeal(run: Run, door: Door): Promise<Run | null> {
 }
 
 export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 0): Promise<Offer[]> {
-  const cards = await pool(run.colors, { deep: true, byHand: run.byHand }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
+  const cards = await pool(run.colors, { deep: true }), r = rngAt(run, 40 + salt), own = new Set([run.commander, ...run.deck, ...run.side].map(d => d.name));
   const used = new Set<string>(), F = run.floor * 2;
-  const seen = run.seen ?? [], open = cards.filter(d => !own.has(d.name) && !isLand(d) && (run.byHand || ready(d)));
+  const seen = run.seen ?? [], open = cards.filter(d => !own.has(d.name) && !isLand(d) && ready(d));
   // Checked type by type, so the scarcer ones don't come round early.
   const type = (d: CardDef) => ['creature', 'artifact', 'enchantment'].find(t => d.types.includes(t)) ?? 'spell';
   const base = ['creature', 'artifact', 'enchantment', 'spell'].flatMap(t => fresh(open.filter(d => type(d) === t), seen, 6));
@@ -314,7 +323,7 @@ const renew = (d: CardDef): CardDef => makeDef({ ...d, imgSmall: d.imgSmall?.inc
 /** Whose climb is being saved. Empty for a guest, so guests keep the climb they already had. */
 let who = '';
 const at = (k: string, id = who) => (id ? `${k}:${id}` : k);
-export async function save(run: Run | null) { if (run) await kv.set(at('run'), run); else await kv.del(at('run')); }
+export async function save(run: Run | null) { if (run) await kv.set(at('run'), { ...run, read: READER }); else await kv.del(at('run')); }
 
 /** A playmat belongs to one climb. It's kept only while that climb is going. */
 interface Mat { seed: number; blob: Blob }
@@ -355,12 +364,13 @@ export async function load(): Promise<Run | null> {
   if (!run || run.v !== 1) return null;
   await meet(run.commander).catch(() => null);
   try {
-    const f = (l: CardDef[]) => l.map(renew);
-    run.commander = renew(run.commander); run.deck = f(run.deck); run.side = f(run.side);
+    // A game in progress only makes sense to the version that saved it. After an update, that floor starts again, at no cost.
+    const same = !!READER && run.read === READER; if (!same) run.fight = undefined;
+    const f = (l: CardDef[]) => (same ? l : l.map(renew));
+    if (!same) run.commander = renew(run.commander); run.deck = f(run.deck); run.side = f(run.side);
     run.offers = run.offers.map(o => ({ ...o, cards: f(o.cards) }));
     run.seen ??= names(run.offers);
-    run.seats?.forEach(s => { s.deck = { commander: renew(s.deck.commander), cards: f(s.deck.cards) } as Deck; });
-    if (run.fight) for (const k of Object.keys(run.fight.defs)) { const o = run.fight.defs[k]; const n = renew(o); n.left = o.left.length ? n.left : []; run.fight.defs[k] = n; }
+    run.seats?.forEach(s => { s.deck = { commander: same ? s.deck.commander : renew(s.deck.commander), cards: f(s.deck.cards) } as Deck; });
     return shorten(run);
   } catch { return null; }
 }

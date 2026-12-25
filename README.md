@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-`npm run build` writes a single self-contained `dist/index.html` you can open directly or host anywhere. `npm run cards` then adds `dist/cards`, every Commander-legal card in small files, so the game has the whole pool and starts quickly. Without those files it searches Scryfall live, which is slower and sees fewer cards. `npm test` runs the tests.
+`npm run build` writes a single self-contained `dist/index.html` you can open directly or host anywhere. `npm run cards` then adds `dist/cards`, every card the game can run in small files, so it has the whole pool and starts quickly. Without those files it searches Scryfall live, which is slower and sees fewer cards. `npm test` runs the tests.
 
 ## Put it online
 
@@ -34,11 +34,13 @@ The game keeps the name, photo and account number Google sends, only in the brow
 
 | Part | Where |
 | --- | --- |
-| Preparing every card from Scryfall's bulk file when publishing | `scripts/cards.mts`, `src/game/rows.ts` |
+| Preparing every card from Scryfall's bulk file when publishing, already read | `scripts/cards.mts`, `reader.mts`, `src/game/rows.ts` |
 | Which cards go with which commander, from Scryfall's Oracle Tags and official deck lists | `scripts/compat.mts`, `data/` |
 | Loading cards, and live Scryfall searches when there are no card files | `src/game/api.ts` |
 | Reads a card's rules text into actions | `src/engine/parse.ts`, `text.ts` |
+| Keywords, written out as the sentences they stand for | `src/engine/keywords.ts` |
 | Rules: zones, mana, triggers, stack, combat | `src/engine/game.ts`, `mana.ts` |
+| Carrying out each kind of action | `src/engine/effects.ts` |
 | Opponents' decisions | `src/engine/ai.ts` |
 | The nine strategies | `src/engine/strategy.ts` |
 | Floors, conditions, bonuses, rewards, perks | `src/game/run.ts` |
@@ -53,9 +55,13 @@ The game keeps the name, photo and account number Google sends, only in the brow
 
 **Priority.** On opponents' turns the game stops whenever you hold an instant or flash card you could play: when they cast something, use an ability on you or yours, attack you, after blocks, and as their turn ends. The setting "Stop on their turn" can widen that to every step or turn it off.
 
-**Doing a part by hand.** When the reader knows when an ability happens but not how to do it, the game pays the cost, stops at that moment and shows the words with the usual tools. That makes every commander playable.
+**Which cards are in.** Decks and rewards only use cards the game runs completely by itself: about 22,000 of the 30,000 single-faced, Commander-legal cards that aren't planeswalkers, sagas or battles. A card with even one line the reader doesn't understand stays out, so nothing in a deck is left half done. Most of what's missing has wording found on only a card or two.
 
-Opponents, and by default you, only get cards the reader fully understands. Anything else can still be allowed in when you start a climb; the part the game can't run is shown so you can do it by hand.
+**Teaching it more cards.** A new keyword goes in `keywords.ts` as the sentence it stands for. A new wording goes in `parse.ts`, and a new kind of action also needs a case in `effects.ts`. Every card that uses it joins the pool at the next publish. `test/cards2.test.ts` plays each kind of card out and checks what's true afterwards.
+
+**Commanders you help with.** All commanders can be picked, including about 1,600 with something the game can't do alone. When such an ability comes up, the game pays the cost, stops at that moment and shows the words with the usual tools. These are labelled before you choose.
+
+**Ready-made readings.** Reading thousands of cards takes a phone several seconds, so publishing does it once and ships the result. The page and the card files carry a stamp of the rules engine. If they differ, the page reads the cards itself. A floor saved by an older version starts again, without costing a try.
 
 **Easy things to change:** strategy weights in `strategy.ts`; the number of floors (`TOP`) at the top of `run.ts`; opponent life, skill and rarity by floor in `openDoor`; table conditions, bonuses and perks at the top of `run.ts`.
 

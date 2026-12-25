@@ -1,5 +1,5 @@
 /** Mana costs and automatic payment. */
-export interface Need { pips: string[]; generic: number; x: number }
+export interface Need { pips: string[]; generic: number; x: number; /** Phyrexian mana: a color, or 2 life. */ phy?: string[] }
 
 export function readCost(mana: string): Need {
   const n: Need = { pips: [], generic: 0, x: 0 };
@@ -8,13 +8,15 @@ export function readCost(mana: string): Need {
     else if (s === 'X') n.x++;
     else if (/^[WUBRGC]$/.test(s)) n.pips.push(s);
     else if (/^2\/[WUBRG]$/.test(s)) n.pips.push(s[2]);
+    else if (s === 'S') n.pips.push('S');
+    else if (/\/P$/.test(s)) (n.phy ??= []).push(s.replace(/\/P$/, '').replace(/\//g, ''));
+    else if (/^C\/[WUBRG]$/.test(s)) n.pips.push('C' + s[2]);
     else if (/^[WUBRG]\/[WUBRG]/.test(s)) n.pips.push(s[0] + s[2]);
-    else if (/^[WUBRG]\/P$/.test(s)) n.pips.push(s[0]);
     else n.generic += 1;
   }
   return n;
 }
-export const total = (n: Need) => n.pips.length + n.generic;
+export const total = (n: Need) => n.pips.length + n.generic + (n.phy?.length ?? 0);
 
 export interface Source { id: number; ab: number; opts: string[]; /** Higher is spent later. */ hold: number; convoke?: boolean }
 export interface Plan { use: { src: Source; opt: string }[]; spend: string[]; float: string[] }
