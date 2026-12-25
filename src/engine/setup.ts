@@ -42,14 +42,14 @@ export function synergy(d: CardDef, commander: CardDef): number {
   return v;
 }
 
-export function buildDeck(pool: CardDef[], commander: CardDef, basics: Record<string, CardDef>, size: number, s: Strategy, rnd: Rng, spread = 3): Deck {
+export function buildDeck(pool: CardDef[], commander: CardDef, basics: Record<string, CardDef>, size: number, s: Strategy, rnd: Rng, spread = 3, extra: (d: CardDef) => number = () => 0): Deck {
   const cs = commander.ci, seen = new Set([commander.name]);
   const legal = pool.filter(d => inColors(d, cs) && !d.supers.includes('basic') && !seen.has(d.name) && (seen.add(d.name), true));
   const landN = Math.round((size - 1) * s.lands), spellN = size - 1 - landN, creatureN = Math.round(spellN * s.creatures);
   // The curve comes first; a deck of only five-drops loses to anything.
   const cap = (cmc: number) => Math.ceil(spellN * (cmc <= 1 ? 0.14 : cmc === 2 ? 0.28 : cmc === 3 ? 0.26 : cmc === 4 ? 0.18 : cmc === 5 ? 0.12 : 0.1));
   const used: Record<number, number> = {};
-  const rated = legal.filter(d => !d.types.includes('land')).map(d => ({ d, v: fit(d, s) + synergy(d, commander) + rnd() * spread })).sort((a, b) => b.v - a.v);
+  const rated = legal.filter(d => !d.types.includes('land')).map(d => ({ d, v: fit(d, s) + synergy(d, commander) + extra(d) + rnd() * spread })).sort((a, b) => b.v - a.v);
   const take = (want: (d: CardDef) => boolean, n: number, out: CardDef[], loose = false) => {
     for (const { d } of rated) {
       if (out.length >= n) break;

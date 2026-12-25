@@ -124,13 +124,18 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
   const punch = [...t.attack.keys()].reduce((n, a) => n + Math.max(0, g.view(a).p) * (g.has(a, 'double strike') ? 2 : 1), 0);
   let main: { label: string; go: () => void } | null = null, alt: { label: string; go: () => void } | null = null, off: (() => void) | null = null, hint = '';
   const onBoard = q && (q.t === 'targets' ? q.from.every(r => 'p' in r || g.i(r.o).zone === 'bf' || g.i(r.o).zone === 'stack') : q.t === 'pick' ? q.from.every(o => g.i(o).zone === 'bf') : false);
-  if (p?.t === 'window') {
-    main = { label: p.when === 'spell' ? 'Let it happen' : p.when === 'blocks' ? 'Deal damage' : 'Continue', go: () => t.confirm() };
-    hint = p.when === 'spell' ? `${g.P(p.item!.by).name} casts ${p.item!.name}. You can answer.` : p.when === 'blocks' ? 'Blocks are set. Last chance for an instant.' : 'End of turn. You can still act.';
+  if (p?.t === 'window' && p.when === 'hand') {
+    main = { label: 'Done', go: () => t.pass() }; hint = 'Your part: do this by hand';
+  } else if (p?.t === 'window') {
+    const who = g.P(g.s.active).name, it = p.item, by = it ? g.P(it.by).name : who, aimed = it?.tg.flat().map(r => ('p' in r ? (r.p === ME ? 'you' : g.P(r.p).name) : g.s.inst[r.o] ? g.def(r.o).name : '')).filter(Boolean).join(', ');
+    main = { label: g.s.active === ME && p.when === 'blocks' ? 'Deal damage' : 'Pass', go: () => t.pass() };
+    if (g.s.active !== ME) alt = { label: 'Pass until my turn', go: () => t.passTurn() };
+    hint = { spell: `${by} casts ${it?.name}${aimed ? ` on ${aimed}` : ''}. Respond?`, ability: `${by} uses ${it?.name}${aimed ? ` on ${aimed}` : ''}. Respond?`, upkeep: `${who}’s upkeep. Act now?`, draw: `${who}’s draw step. Act now?`, combat: `${who} is about to attack. Act now?`,
+      attacks: `${who} attacks for ${g.attackers().filter(x => g.i(x).atk === ME).reduce((n, x) => n + Math.max(0, g.view(x).p), 0)}. Respond before blocks?`, blocks: 'Blocks are set. Respond before damage?', end: `${who}’s turn is ending. Act now?` }[p.when];
   } else if (q?.t === 'block') {
     main = { label: t.blocks.size ? `Block with ${t.blocks.size}` : 'No blocks', go: () => t.confirm() };
     alt = { label: 'Suggest', go: () => t.auto() };
-    hint = t.blocker ? `${g.def(t.blocker).name} blocks which attacker?` : incoming ? `${incoming} damage coming in. Tap your creatures to block.` : 'All covered.';
+    hint = t.blocker ? `${g.def(t.blocker).name} blocks which attacker?` : incoming ? `${incoming} damage coming in. Tap creatures to block${t.canRespond ? ', or play an instant' : ''}.` : 'All covered.';
   } else if (q && onBoard) {
     const n = p!.t === 'ask' ? p!.picked.length : 0, max = q.t === 'targets' ? q.spec.max : (q as { max: number }).max, min = q.t === 'targets' ? q.spec.min : (q as { min: number }).min;
     if (max > 1 || min === 0) main = { label: n ? `Done (${n})` : min === 0 ? 'None' : `Pick ${min}`, go: () => t.confirm() };
@@ -263,6 +268,7 @@ export function Board({ t, door, floor, onLeave, mat, pickMat }: { t: Table; doo
       {f && f.by !== ME && <div className="focus" key={f.id + f.kind}><Face d={g.def(f.id)} eager /><p>{g.P(f.by).name} {f.kind === 'cast' ? 'casts' : f.kind === 'countered' ? 'loses' : f.kind === 'activate' ? 'uses' : 'triggers'} {g.def(f.id).name}</p></div>}
       <Lines links={links} tick={t.tick} />
       {drag && <div className="ghost" style={{ left: drag.x, top: drag.y }}><Face d={g.def(drag.id)} /></div>}
+      {p?.t === 'window' && p.when === 'hand' && !menu && !panel && <Guide t={t} text={p.text} src={p.src} token={() => setPanel('token')} />}
       {t.toast && <div className="toast" role="status">{t.toast.text}{t.toast.card && <button className="link" onClick={() => { const c = t.toast!.card!; t.toast = null; t.play(c, { free: true }); }}>Play it anyway</button>}</div>}
       {sheet && <Asking t={t} />}
       {menu && <CardMenu t={t} m={menu} close={() => setMenu(null)} look={(pid, z) => { setMenu(null); setPile({ p: pid, z }); }} token={() => { setMenu(null); setPanel('token'); }} />}
@@ -372,6 +378,14 @@ function TokenMaker({ t, close }: { t: Table; close: () => void }) {
   </Sheet>;
 }
 
+/** An ability the game can't run: its words, and the usual tools for doing it yourself. */
+function Guide({ t, text, src, token }: { t: Table; text: string; src: number; token: () => void }) {
+  const foe = t.g.opps(ME)[0], life = (id: number, n: number) => t.hand(g => { g.P(id).life += n; }, `${id === ME ? 'Your' : `${t.g.P(id).name}’s`} life ${n > 0 ? '+' : ''}${n}`);
+  return <div className="guide" role="dialog" aria-label="Do this by hand"><h3>{t.g.def(src).name}</h3><p><Rules text={text} /></p>
+    <div className="tools"><button onClick={() => t.hand(g => g.draw(ME, 1), 'You draw by hand')}>Draw a card</button><button onClick={token}>Make a token</button><button onClick={() => life(ME, 1)}>You +1</button><button onClick={() => life(ME, -1)}>You −1</button>{foe && <button onClick={() => life(foe.id, -1)}>{foe.name} −1</button>}</div>
+    <small>Hold or right-click any card to tap, move, copy or add counters.</small><button className="btn main" onClick={() => t.pass()}>Done</button></div>;
+}
+
 function Paused({ t, floor, turn, resume, settings, exit, quit }: { t: Table; floor: number; turn: number; resume: () => void; settings: () => void; exit: () => void; quit: () => void }) {
   const [sure, setSure] = useState(false);
   const back = { here: 'If you exit, you’ll come back to exactly this point.', choice: 'If you exit, you’ll come back to just before this choice.', turn: 'If you exit, you’ll come back to your last turn, just before you ended it.', floor: 'If you exit now, this floor starts again when you come back.' }[t.savedAt];
@@ -387,7 +401,7 @@ function Options({ door, floor, met, onLog, close, mat, pickMat }: MatProps & { 
   return <Sheet title={`Floor ${floor}`} sub={door.foes.map(f => f.name).join(', ')} onClose={close} foot={<><button className="btn" onClick={onLog}>What happened</button></>}>
     <dl className="facts"><dt>This table</dt><dd>{TWISTS[door.twist].name}. {TWISTS[door.twist].text}</dd>{door.goal && <><dt>Bonus</dt><dd>{goalText(door.goal)}, for an extra rare pick{met && !GOALS[door.goal.id].atEnd ? '. Done' : ''}</dd></>}</dl>
     <div className="set"><span>Opponents’ pace</span><Seg v={PREFS.pace} opts={[['calm', 'Calm'], ['normal', 'Normal'], ['quick', 'Quick']]} on={pace => set({ pace })} /></div>
-    <div className="set"><span>Pause so I can respond</span><Seg v={PREFS.stops} opts={[['smart', 'When it matters'], ['always', 'Always'], ['never', 'Never']]} on={stops => set({ stops })} /></div>
+    <div className="set"><span>Stop on their turn</span><Seg v={PREFS.stops} opts={[['smart', 'If I have an instant'], ['always', 'Every step'], ['never', 'Never']]} on={stops => set({ stops })} /></div>
     <div className="set"><span>“You may” effects</span><Seg v={PREFS.autoMay ? 'a' : 'b'} opts={[['a', 'Do the sensible thing'], ['b', 'Ask me']]} on={v => set({ autoMay: v === 'a' })} /></div>
     <div className="set"><span>Point out what I can do</span><Seg v={PREFS.nudge ? 'a' : 'b'} opts={[['a', 'On'], ['b', 'Off']]} on={v => set({ nudge: v === 'a' })} /></div>
     <div className="set"><span>Playmat</span><MatPick url={mat} pick={pickMat} /></div>

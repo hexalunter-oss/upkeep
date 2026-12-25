@@ -35,6 +35,7 @@ The game keeps the name, photo and account number Google sends, only in the brow
 | Part | Where |
 | --- | --- |
 | Preparing every card from Scryfall's bulk file when publishing | `scripts/cards.mts`, `src/game/rows.ts` |
+| Which cards go with which commander, from Scryfall's Oracle Tags and official deck lists | `scripts/compat.mts`, `data/` |
 | Loading cards, and live Scryfall searches when there are no card files | `src/game/api.ts` |
 | Reads a card's rules text into actions | `src/engine/parse.ts`, `text.ts` |
 | Rules: zones, mana, triggers, stack, combat | `src/engine/game.ts`, `mana.ts` |
@@ -45,6 +46,12 @@ The game keeps the name, photo and account number Google sends, only in the brow
 | Google sign-in | `src/game/google.ts` |
 | Large card previews, with keyword reminders | `src/ui/preview.tsx` |
 | Interface | `src/ui/` |
+
+**Commander pairings.** Each commander has a list of the 120 cards that suit it best. The score adds two things: what the commander asks for, read from Scryfall's community Oracle Tags, and what designers put together, learned from 184 official Commander decks. `npm run cards -- --check` hides each deck in turn and scores its commander: the top 25 hold about 9.6 times as many of the deck's real cards as chance would. EDHREC and Archidekt aren't used, because their terms don't allow automated requests.
+
+**Priority.** On opponents' turns the game stops whenever you hold an instant or flash card you could play: when they cast something, use an ability on you or yours, attack you, after blocks, and as their turn ends. The setting "Stop on their turn" can widen that to every step or turn it off.
+
+**Doing a part by hand.** When the reader knows when an ability happens but not how to do it, the game pays the cost, stops at that moment and shows the words with the usual tools. That makes every commander playable.
 
 Opponents, and by default you, only get cards the reader fully understands. Anything else can still be allowed in when you start a climb; the part the game can't run is shown so you can do it by hand.
 

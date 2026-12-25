@@ -16,12 +16,16 @@ export type Ask =
   | { t: 'top'; cards: number[]; to: 'bottom' | 'gy' }
   | { t: 'block'; attackers: number[] };
 
+/** The points in a turn where everyone gets a chance to act. */
+export type Step = 'upkeep' | 'draw' | 'combat' | 'attacks' | 'blocks' | 'end';
 export interface Agent {
   main(g: Game, me: number): Promise<void>;
   ask(g: Game, me: number, q: Ask): Promise<any>;
-  /** A chance to act on someone else's spell, or at a step boundary. */
+  /** Priority: a chance to act on someone else's spell or ability, or as a step of the turn goes by. */
   respond(g: Game, me: number, item: StackItem): Promise<void>;
-  window(g: Game, me: number, when: 'attacks' | 'blocks' | 'end'): Promise<void>;
+  window(g: Game, me: number, when: Step): Promise<void>;
+  /** Something the engine can't do by itself just happened. Shows it, and waits while it's done by hand. */
+  guide?(g: Game, me: number, text: string, src: number): Promise<void>;
 }
 
 export interface Ctx { me: number; src: number; x: number; tg: Ref[][]; it: Ref[]; that?: number; amt: number; kicked?: boolean; body?: Body; lki?: { p: number; t: number } }
@@ -59,7 +63,9 @@ export class Game {
   ref(id: number): Ref { return { o: id, z: this.s.inst[id]?.zc ?? 0 }; }
   ok(r: Ref): boolean { return 'p' in r ? !this.P(r.p).lost : !!this.s.inst[r.o] && this.s.inst[r.o].zc === r.z; }
   bf(p?: number) { return this.s.bf.filter(id => p === undefined || this.i(id).ctrl === p); }
-  isType(id: number, t: string) { const d = this.def(id); return d.types.includes(t) || (t === 'creature' && this.i(id).eot.kw.includes('crewed')); }
+  /** Gods are only creatures while their owner is devoted enough. */
+  private dormant(id: number, d: CardDef) { const a = d.ab.find(a => a.k === 'static' && a.s === 'god') as Static | undefined; return !!a && this.i(id).zone === 'bf' && this.amount({ k: 'devotion', c: a.counter! }, this.ctx(this.i(id).ctrl, id)) < (a.n as number); }
+  isType(id: number, t: string) { const d = this.def(id); if (t === 'creature' && this.dormant(id, d)) return false; return d.types.includes(t) || (t === 'creature' && this.i(id).eot.kw.includes('crewed')); }
   creatures(p?: number) { return this.bf(p).filter(id => this.isType(id, 'creature')); }
   zone(p: number, z: Zone): number[] {
     const P = this.P(p);
@@ -168,7 +174,7 @@ export class Game {
       case 'that': return c.amt;
       case 'opps': return this.opps(c.me).length * a.mul;
       case 'maxpow': return Math.max(0, ...this.creatures(c.me).map(x => this.view(x).p));
-      case 'devotion': return this.bf(c.me).reduce((n, x) => n + readCost(this.def(x).mana).pips.filter(p => p.includes(a.c)).length, 0);
+      case 'devotion': return this.bf(c.me).reduce((n, x) => n + readCost(this.def(x).mana).pips.filter(p => [...a.c].some(x => p.includes(x))).length, 0);
       case 'counters': return this.sel(a.of, c).reduce((n, r) => n + ('o' in r ? this.i(r.o)?.ctr[a.c] ?? 0 : 0), 0);
       case 'count': {
         const from = a.zone === 'bf' ? this.s.bf : a.zone === 'gy' ? this.P(c.me).gy : this.P(c.me).hand;
@@ -307,7 +313,7 @@ export class Game {
   }
 
   /* ---------- events and triggers ---------- */
-  emit(e: string, id: number | null, info: Partial<Ctx> & { pl?: number; nth?: number; alone?: boolean; count?: number; spell?: boolean } = {}) {
+  emit(e: string, id: number | null, info: Partial<Ctx> & { pl?: number; nth?: number; alone?: boolean; count?: number; spell?: boolean; from?: string; at?: number[] } = {}) {
     const scan = [...this.s.bf];
     if ((e === 'castself' || e === 'cycle') && id) scan.push(id);
     for (const src of scan) {
@@ -328,13 +334,14 @@ export class Game {
       }
     }
   }
-  private hears(w: Trig['on'][number], e: string, src: number, me: number, id: number | null, info: { pl?: number; nth?: number; alone?: boolean; amt?: number; count?: number; spell?: boolean }): boolean {
+  private hears(w: Trig['on'][number], e: string, src: number, me: number, id: number | null, info: { pl?: number; nth?: number; alone?: boolean; amt?: number; count?: number; spell?: boolean; from?: string; at?: number[] }): boolean {
     const self = 'self' in w && w.self;
     if (w.e !== e && !(w.e === 'dies' && e === 'gone' && (self || !w.f?.any.some(a => a.types?.includes('creature'))))) return false;
     switch (w.e) {
       case 'upkeep': case 'end': case 'combat': case 'drawstep': case 'main': case 'main2':
         return w.who === 'any' || (w.who === 'you') === (this.s.active === me);
-      case 'cast': return (w.who === 'any' || (w.who === 'you') === (info.pl === me)) && (!w.nth || w.nth === info.nth) && this.match(id!, w.f, me, src);
+      case 'cast': return (w.who === 'any' || (w.who === 'you') === (info.pl === me)) && (!w.nth || w.nth === info.nth) && (!w.away || this.s.active !== me) && (!w.notHand || info.from !== 'hand') && (!w.at || !!info.at?.some(x => this.match(x, w.at!, me, src))) && this.match(id!, w.f, me, src);
+      case 'scry': return info.pl === me;
       case 'castself': case 'unblocked': case 'untapped': case 'hitc': case 'blkc': case 'blkdc': case 'monstrous': return id === src;
       case 'cycle': return w.any ? info.pl === me && id !== src : id === src;
       case 'targeted': return id === src && (w.by === 'any' || (w.by === 'you') === (info.pl === me)) && (!w.spell || !!info.spell);
@@ -342,9 +349,10 @@ export class Game {
       case 'gain': return info.pl === me;
       case 'loselife': return info.pl !== me;
       case 'discard': return (w.who === 'you') === (info.pl === me);
-      case 'youattack': return info.pl === me && (info.count ?? 0) >= (w.n ?? 1);
+      case 'youattack': return info.pl === me && (info.count ?? 0) >= (w.n ?? 1) && (!w.power || this.creatures(me).reduce((n, x) => n + Math.max(0, this.view(x).p), 0) >= w.power);
       case 'sac': return info.pl === me && (!w.f || this.match(id!, w.f, me, src));
-      case 'damaged': case 'counters': case 'blocked': return id === src;
+      case 'damaged': case 'counters': return id === src;
+      case 'blocked': return w.f ? this.match(id!, w.f, me, src) : id === src;
       case 'tapped': return id === src;
       default: {
         if ('alone' in w && w.alone && !info.alone) return false;
@@ -379,9 +387,20 @@ export class Game {
         this.log(q.me, `${this.def(q.src).name} triggers`, this.i(q.src).def);
         await this.beat('trigger', { id: q.src, by: q.me });
         this.pointed(tg, q.me, false);
+        if (!(await this.answered(q.me, q.src, body, tg, c.x, q.a.text))) continue;
         await this.run(body.do, c);
       }
     } finally { this.depth--; }
+  }
+  /** Lets the player answer an opponent's ability before it happens. Says whether it still should. */
+  private async answered(by: number, src: number, body: Body, tg: Ref[][], x: number, text: string): Promise<boolean> {
+    const h = this.s.players.find(p => p.human);
+    if (!h || h.lost || h.id === by || !this.s.inst[src]) return true;
+    const item: StackItem = { id: this.s.next++, name: this.def(src).name, def: this.i(src).def, by, body, x, tg, text };
+    this.s.stack.push(item);
+    try { await this.agents[h.id].respond(this, h.id, item); } finally { this.s.stack = this.s.stack.filter(k => k !== item); }
+    // With every target gone, there's nothing left for it to do.
+    return !(body.targets.length > 0 && tg.flat().length > 0 && !tg.flat().some(r => this.ok(r)));
   }
   /** Tells permanents they've just been targeted. */
   private pointed(tg: Ref[][], pl: number, spell: boolean) { for (const r of tg.flat()) if ('o' in r && this.s.inst[r.o]?.zone === 'bf') this.emit('targeted', r.o, { pl, spell, it: [r] }); }
@@ -718,13 +737,14 @@ export class Game {
       for (const x of [...P.gy].filter(x => x !== id).sort((a, b) => this.def(a).cmc - this.def(b).cmc).slice(0, dug)) this.move(x, 'exile');
     }
     if (i.cmdr && i.zone === 'cmd') { P.tax[id] = (P.tax[id] ?? 0) + 1; if (!P.s.cmdTurn) P.s.cmdTurn = P.turns; }
+    const from = i.zone;
     this.detach(id); i.zone = 'stack'; i.ctrl = p; i.zc++; i.kicked = kicked; i.wasCast = true;
     P.t.cast++; P.s.maxCast = Math.max(P.s.maxCast, P.t.cast);
     const item: StackItem = { id: this.s.next++, card: id, name: d.name, def: i.def, by: p, body, x: c.x, tg };
     this.s.stack.push(item);
     this.log(p, `${pname(P)} cast${P.human ? '' : 's'} ${d.name}${c.x ? ` for X = ${c.x}` : ''}${tg.flat().length ? ` on ${tg.flat().map(r => this.nameOf(r)).join(', ')}` : ''}`, i.def);
     this.touch();
-    this.emit('cast', id, { pl: p, nth: P.t.cast, it: [this.ref(id)] });
+    this.emit('cast', id, { pl: p, nth: P.t.cast, it: [this.ref(id)], from, at: tg.flat().flatMap(r => ('o' in r ? [r.o] : [])) });
     this.emit('castself', id, { pl: p, it: [this.ref(id)] });
     this.pointed(tg, p, true);
     const before = this.s.players.reduce((n, q) => n + q.t.cast, 0) - 1;
@@ -832,7 +852,7 @@ export class Game {
       this.log(p, `${pname(this.P(p))} use${this.P(p).human ? '' : 's'} ${this.def(id).name}${tg.flat().length ? ` on ${tg.flat().map(x => this.nameOf(x)).join(', ')}` : ''}`, i.def);
       await this.beat('activate', { id, by: p });
     }
-    await this.run(a.do, c);
+    if (a.mana || await this.answered(p, id, a, tg, c.x, a.text)) await this.run(a.do, c);
     this.touch();
     await this.flush();
     return true;
@@ -993,6 +1013,7 @@ export class Game {
         for (const id of ids) this.i(id).eot.kw.push(`protection from ${names[k]}`);
         this.log(c.me, `Protection from ${names[k]}`); this.touch(); return;
       }
+      case 'byhand': await A.guide?.(this, c.me, e.text, c.src); return;
       case 'later': (this.s.later ??= []).push({ at: e.at, not: this.s.phase === (e.at === 'end' ? 'end' : 'untap') ? this.s.turn : 0, me: c.me, src: c.src, it: c.it, tg: c.tg, amt: c.amt, x: c.x, do: e.do }); return;
       case 'amass': {
         const n = N(e.n); let [army] = this.creatures(c.me).filter(x => this.def(x).subs.includes('army'));
@@ -1023,6 +1044,7 @@ export class Game {
         const P = this.P(c.me), top = P.lib.slice(0, N(e.n)); if (!top.length) return;
         const away: number[] = await A.ask(this, c.me, { t: 'top', cards: top, to: e.op === 'scry' ? 'bottom' : 'gy' }) ?? [];
         for (const id of away) this.move(id, e.op === 'scry' ? 'lib' : 'gy', { bottom: true });
+        this.emit('scry', null, { pl: c.me });
         this.touch(); return;
       }
       case 'toplook': return;
@@ -1154,7 +1176,7 @@ export class Game {
     for (const d of decl) this.emit('attacks', d.id, { it: [this.ref(d.id)], that: d.at, alone: decl.length === 1, count: decl.length });
     this.emit('youattack', null, { pl: p, count: decl.length });
     await this.flush();
-    for (const o of this.opps(p)) await this.agents[o.id].window(this, o.id, 'attacks');
+    await this.priority('attacks');
     // Blocks
     for (const w of who) {
       if (this.P(w).lost) continue;
@@ -1186,7 +1208,9 @@ export class Game {
     await this.flush();
   }
   /** The beginning of combat. Happens once a turn, whether or not anyone attacks. */
-  async startCombat() { if (this.s.fought) return; this.s.fought = true; this.emit('combat', null, {}); await this.flush(); }
+  async startCombat(attacking = true) { if (this.s.fought) return; this.s.fought = true; this.emit('combat', null, {}); await this.flush(); if (attacking) await this.priority('combat'); }
+  /** Everyone but the player whose turn it is gets a chance to act, then anything they set off happens. */
+  private async priority(when: Step) { for (const o of this.opps(this.s.active)) await this.agents[o.id].window(this, o.id, when); await this.flush(); }
   untap(id: number) { const i = this.i(id); if (!i.tapped) return; i.tapped = false; this.emit('untapped', id, { it: [this.ref(id)] }); }
   private async runLater(at: 'end' | 'upkeep') {
     // "The next end step" said during an end step means the one after.
@@ -1243,18 +1267,20 @@ export class Game {
       await this.beat('turn', { by: p });
       this.emit('upkeep', null, {}); await this.flush();
       await this.runLater('upkeep');
+      await this.priority('upkeep');
       if (!(S.turn === 1 && S.players.length === 2)) this.draw(p, S.start.twist === 'plenty' ? 2 : 1);
       this.emit('drawstep', null, {}); await this.flush();
+      await this.priority('draw');
       S.phase = 'main1';
       this.emit('main', null, {}); await this.flush();
     }
     await this.agents[p].main(this, p);
-    if (!S.fought) { await this.startCombat(); this.emit('main2', null, {}); await this.flush(); }
+    if (!S.fought) { await this.startCombat(false); this.emit('main2', null, {}); await this.flush(); }
     S.phase = 'end';
     this.emit('end', null, {}); await this.flush();
     await this.runLater('end');
     if (S.start.twist === 'drain') { this.loseLife(p, 1); await this.flush(); }
-    for (const o of this.opps(p)) await this.agents[o.id].window(this, o.id, 'end');
+    await this.priority('end');
     // Undo may have replaced the player objects since the turn began, so read them fresh.
     const hand = this.P(p).hand;
     if (hand.length > 7 && !this.statics('noMaxHand').some(x => x.st.n === undefined && this.i(x.id).ctrl === p)) {

@@ -1,5 +1,5 @@
 import { colorOf } from './text';
-import { Game, joinBodies, type Act, type Agent, type Ask, type Ctx } from './game';
+import { Game, joinBodies, type Act, type Agent, type Ask, type Ctx, type Step } from './game';
 import { readCost, total } from './mana';
 import { STRATEGIES, quality, type Strategy } from './strategy';
 import type { Body, CardDef, Eff, Ref, Sel, StackItem } from './types';
@@ -463,7 +463,7 @@ export class Bot implements Agent {
 
   async respond(g: Game, me: number, item: StackItem) {
     const P = g.P(me);
-    if (item.countered || item.by === me) return;
+    if (item.countered || item.by === me || !item.card) return;
     const d = g.s.defs[item.def];
     const scary = quality(d) * 0.5 + d.cmc * 0.8 + (item.tg.flat().some(r => 'o' in r && g.s.inst[r.o]?.ctrl === me) ? 2 : 0) + (d.tags.includes('wipe') ? 4 : 0);
     if (scary < 3.4 + (1 - P.skill) * 3) return;
@@ -471,9 +471,9 @@ export class Bot implements Agent {
     if (c !== undefined) await g.cast(me, c, { aim: { o: item.card!, z: g.i(item.card!).zc } });
   }
 
-  async window(g: Game, me: number, when: 'attacks' | 'blocks' | 'end') {
+  async window(g: Game, me: number, when: Step) {
     const P = g.P(me), S = strat(g, me);
-    if (P.skill < 0.25 || g.s.over) return;
+    if (P.skill < 0.25 || g.s.over || when === 'upkeep' || when === 'draw' || when === 'combat') return;
     if (when === 'end') {
       const live = g.alive().map(p => p.id), after = live[(live.indexOf(g.s.active) + 1) % live.length];
       if (after === me) await this.spend(g, me, true, 0.8);

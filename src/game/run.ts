@@ -3,7 +3,7 @@ import type { Game } from '../engine/game';
 import { basicsFor, buildDeck, FORMATS, landValue, rngFrom, synergy, type Deck, type Format, type Rng, type Seat } from '../engine/setup';
 import { fit, quality, STRATEGIES, type Strategy } from '../engine/strategy';
 import type { CardDef, Color, State } from '../engine/types';
-import { basics, commanders, pool } from './api';
+import { basics, commanders, matches, pool } from './api';
 import type { Me } from './google';
 import { kv } from './store';
 
@@ -14,7 +14,8 @@ export interface Foe { name: string; colors: Color[]; brain: string }
 /** The last floor has no goal or picks: beating it ends the climb. */
 export interface Door { foes: Foe[]; twist: string; goal?: Goal; picks: number; boss: boolean; hard: boolean }
 export interface Goal { id: string; n: number }
-export interface Offer { cards: CardDef[]; rare: boolean }
+/** `perfect` names the card that was made for this commander, when a set has one, and `why` says how. */
+export interface Offer { cards: CardDef[]; rare: boolean; perfect?: string; why?: string }
 export interface Run {
   v: 1; seed: number; colors: Color[]; format: string; byHand: boolean;
   commander: CardDef; deck: CardDef[]; side: CardDef[];
@@ -27,6 +28,8 @@ export interface Run {
   seen?: string[];
   /** How many rewards this floor started with, and the names of every card taken so far. */
   dealt?: number; kept?: string[];
+  /** Floors since a perfect match last turned up. The longer it's been, the likelier the next. */
+  dry?: number;
 }
 
 /* ---------- table conditions, goals, boons ---------- */
@@ -64,6 +67,7 @@ export const BOONS: Record<string, { name: string; text: string }> = {
   land: { name: 'Ground floor', text: 'Start every floor with a land in play.' },
   discount: { name: 'House account', text: 'Your commander costs one less.' },
   try: { name: 'Spare key', text: 'Gain one more try.' },
+  match: { name: 'Good company', text: 'Perfect matches for your commander turn up far more often.' },
   reroll: { name: 'Second look', text: 'One more reroll after every floor.' },
 };
 
@@ -87,31 +91,44 @@ export function lean(commander: CardDef): Strategy {
   const score = (s: Strategy) => commander.tags.reduce((n, t) => n + (s.tags[t] ?? 0), 0) + (HOME[s.id].includes(commander.ci.join('')) ? 1.5 : 0) + (s.id === 'value' ? 2 : 0);
   return Object.values(STRATEGIES).filter(s => s.id !== 'control').sort((a, b) => score(b) - score(a))[0];
 }
-export const rate = (d: CardDef, commander: CardDef) => fit(d, lean(commander)) + synergy(d, commander);
+export const rate = (d: CardDef, commander: CardDef) => fit(d, lean(commander)) + synergy(d, commander) + bond(d, commander);
+
+/* ---------- cards that belong together ---------- */
+
+const bonds = new Map<string, Awaited<ReturnType<typeof matches>>>();
+/** Fetches what goes with a commander, so `bond` can answer straight away. */
+export async function meet(commander: CardDef) { const known = bonds.get(commander.name); if (known) return known; const m = await matches(commander); if (m.size) bonds.set(commander.name, m); return m; }
+/** How much better a card is for belonging with this commander: up to 3.5 for the very best matches. */
+export const bond = (d: CardDef, commander: CardDef): number => { const m = bonds.get(commander.name)?.get(d.name); return m ? 1 + 2.5 * (1 - m.place / 120) : 0; };
+export const bondWhy = (d: CardDef, commander: CardDef): string | undefined => bonds.get(commander.name)?.get(d.name)?.why;
 
 /* ---------- starting out ---------- */
 
-/** Three commanders that differ from each other. */
-export async function offerCommanders(cs: Color[], byHand: boolean, seed: number): Promise<CardDef[]> {
-  const all = (await commanders(cs, byHand)).filter(d => byHand || ready(d));
-  const r = rngFrom(seed), out: CardDef[] = [];
-  const rest = [...all];
+/** A commander with a single part the game can't do, but knows when to ask you for. */
+export const guided = (d: CardDef) => d.left.length === 1 && d.ab.some(a => (a.k === 'trig' || a.k === 'act') && a.do.some(e => e.op === 'byhand'));
+/** Every commander of exactly these colors, best known first. */
+export const allCommanders = async (cs: Color[]) => (await commanders(cs, true)).sort((a, b) => a.rank - b.rank);
+/** Three commanders that differ from each other: two the game runs completely, and one well-known one that needs a hand. */
+export async function offerCommanders(cs: Color[], seed: number, not: string[] = []): Promise<CardDef[]> {
+  const every = (await allCommanders(cs)).filter(d => !not.includes(d.name)), auto = every.filter(ready), help = every.filter(guided).slice(0, 40);
+  const r = rngFrom(seed), out: CardDef[] = help.length && auto.length >= 2 ? [pick(r, help)] : [];
+  const rest = auto.length >= 2 ? [...auto] : [...auto, ...(help.length ? help : every.filter(d => !ready(d)))];
   while (out.length < 3 && rest.length) {
     const d = pick(r, rest); rest.splice(rest.indexOf(d), 1);
     if (out.some(o => lean(o).id === lean(d).id) && rest.length > 3 && r() < 0.85) continue;
     out.push(d);
   }
-  return out;
+  return out.sort((a, b) => a.left.length - b.left.length);
 }
 
 export async function startRun(o: { colors: Color[]; format: string; byHand: boolean; commander: CardDef; seed: number; onProgress?: (f: number) => void }): Promise<Run> {
   const fmt = FORMATS.find(f => f.id === o.format)!;
-  const [cards, basic] = await Promise.all([pool(o.colors, { deep: true, onProgress: o.onProgress }), basics()]);
+  const [cards, basic] = await Promise.all([pool(o.colors, { deep: true, onProgress: o.onProgress }), basics(), meet(o.commander)]);
   const r = rngFrom(o.seed);
   // The first deck is honest but plain: commons, with a few uncommons.
   const plain = cards.filter(d => ready(d) && (d.rarity === 'common' || (d.rarity === 'uncommon' && r() < 0.5)));
   const enough = plain.filter(d => !isLand(d)).length >= fmt.size * 0.65 ? plain : cards.filter(d => ready(d) && d.rarity !== 'mythic');
-  const deck = buildDeck(enough, o.commander, basic, fmt.size, lean(o.commander), r, 2);
+  const deck = buildDeck(enough, o.commander, basic, fmt.size, lean(o.commander), r, 2, d => bond(d, o.commander) * 1.5);
   const run: Run = {
     v: 1, seed: o.seed, colors: o.colors, format: o.format, byHand: o.byHand, commander: o.commander, deck: deck.cards, side: [], floor: 1, tries: 3, boons: [], stage: 'doors',
     doors: [], door: 0, offers: [], rerolls: 1, goalMet: false, won: false, boonOffer: [], taken: 0, startedAt: Date.now(),
@@ -166,7 +183,9 @@ export async function openDoor(run: Run, k: number, onProgress?: (f: number) => 
     const lead = cmds.filter(ready).map(d => ({ d, v: fit(d, S) + r() * 5 })).sort((a, b) => b.v - a.v)[0]?.d ?? cmds[0];
     if (!lead) throw new Error(`No commander found for ${f.name}. Try the other door.`);
     const life = Math.round(fmt.life * (0.32 + 0.53 * push + (door.boss ? 0.2 : 0)));
-    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.78 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push)) });
+    // Higher up, opponents know what goes with their commander too.
+    await meet(lead);
+    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.78 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push), d => bond(d, lead) * push) });
   }
   return seats;
 }
@@ -186,7 +205,7 @@ export type Kind = 'land' | 'creature' | 'other';
 export const kindOf = (d: CardDef): Kind => (isLand(d) ? 'land' : d.types.includes('creature') ? 'creature' : 'other');
 /** Cards of one kind, the ones the deck would miss least first. Cards you chose to add come last. */
 export function missedLeast(run: Run, kind: Kind, deck = run.deck): number[] {
-  const kept = new Set(run.kept ?? []), worth = (d: CardDef) => (kind === 'land' ? (d.supers.includes('basic') ? -5 : landValue(d, run.colors)) : rate(d, run.commander)) + (kept.has(d.name) ? 50 : 0);
+  const kept = new Set(run.kept ?? []), worth = (d: CardDef) => (kind === 'land' ? (d.supers.includes('basic') ? -5 : landValue(d, run.colors)) : rate(d, run.commander)) + (kept.has(d.name) ? 50 : 0) + (bond(d, run.commander) > 0 ? 5 : 0);
   return deck.map((d, i) => ({ i, d })).filter(x => kindOf(x.d) === kind).map(x => ({ i: x.i, v: worth(x.d) })).sort((a, b) => a.v - b.v).map(x => x.i);
 }
 /** The card to suggest taking out for a new one: the weakest of the same kind, so the deck keeps its shape. */
@@ -202,16 +221,33 @@ export function fresh(cards: CardDef[], seen: string[], need: number): CardDef[]
   }
 }
 const names = (l: Offer[]) => l.flatMap(o => o.cards.map(d => d.name));
+/** Slips one of the commander's best matches into a set, in place of the card most like it. Says whether there was one. */
+async function perfect(run: Run, offers: Offer[], r: Rng): Promise<boolean> {
+  const m = await meet(run.commander), skip = new Set([...(run.seen ?? []), ...names(offers), ...[run.commander, ...run.deck, ...run.side].map(d => d.name)]);
+  const best = (await pool(run.colors, { deep: true, byHand: run.byHand })).filter(d => !isLand(d) && ready(d) && !skip.has(d.name) && (m.get(d.name)?.place ?? 99) < 30);
+  const sets = offers.filter(o => !o.cards.every(isLand)); if (!best.length || !sets.length) return false;
+  // Of three likely ones, the strongest.
+  const card = some(r, best, 3).sort((a, b) => rate(b, run.commander) - rate(a, run.commander))[0], set = pick(r, sets);
+  const like = set.cards.findIndex(d => kindOf(d) === kindOf(card)), at = like >= 0 ? like : set.cards.length - 1;
+  set.cards[at] = card; set.perfect = card.name; set.why = m.get(card.name)!.why;
+  return true;
+}
 /** Lays out the rewards for a floor that was just won. */
 export async function deal(run: Run, door: Door): Promise<Run> {
-  const offers = await makeOffers(run, door, run.goalMet);
-  return { ...run, offers, dealt: offers.length, seen: [...(run.seen ?? []), ...names(offers)] };
+  await meet(run.commander);
+  const offers = await makeOffers(run, door, run.goalMet), dry = run.dry ?? 0, r = rngAt(run, 90);
+  // Every so often one of the cards is made for this commander. Never more than a couple of floors without one.
+  const found = r() < 0.4 + 0.35 * dry + (run.goalMet ? 0.15 : 0) + (run.boons.includes('match') ? 0.4 : 0) ? await perfect(run, offers, r) : false;
+  return { ...run, offers, dealt: offers.length, dry: found ? 0 : dry + 1, seen: [...(run.seen ?? []), ...names(offers)] };
 }
 /** Swaps the three cards on show for three others of the same kind, or returns null when there aren't any. */
 export async function redeal(run: Run, door: Door): Promise<Run | null> {
   const now = run.offers[0], lands = now.cards.every(isLand);
   const next = (await makeOffers(run, door, true, 100 + run.rerolls * 7 + run.offers.length)).find(o => o.rare === now.rare && o.cards.every(isLand) === lands && o.cards.length > 0);
   if (!next || next.cards.every(d => now.cards.some(x => x.name === d.name))) return null;
+  // A perfect match stays put through a reroll.
+  const keep = now.cards.find(d => d.name === now.perfect);
+  if (keep) { const at = next.cards.findIndex(d => kindOf(d) === kindOf(keep)); next.cards[at < 0 ? next.cards.length - 1 : at] = keep; next.perfect = now.perfect; next.why = now.why; }
   return { ...run, rerolls: run.rerolls - 1, offers: [next, ...run.offers.slice(1)], seen: [...(run.seen ?? []), ...names([next])] };
 }
 
@@ -226,7 +262,7 @@ export async function makeOffers(run: Run, door: Door, goalMet: boolean, salt = 
   const mid = bar[Math.floor(bar.length * 0.5)] ?? 0;
   const offer = (rare: boolean, k: number): Offer => {
     const odds = rare ? { common: 0, uncommon: 0.2, rare: 1.2, mythic: 1 } : { common: Math.max(0.05, 0.5 - F * 0.08), uncommon: 1, rare: 0.12 + F * 0.07, mythic: F * 0.02 };
-    const scored = base.filter(d => !used.has(d.name)).map(d => ({ d, v: (rate(d, run.commander) - mid) * 0.42 + Math.log((odds as Record<string, number>)[d.rarity] || 0.001) * 0.8 + r() * 3.6 })).sort((a, b) => b.v - a.v).map(x => x.d);
+    const scored = base.filter(d => !used.has(d.name)).map(d => ({ d, v: (rate(d, run.commander) - mid) * 0.42 + bond(d, run.commander) * 0.55 + Math.log((odds as Record<string, number>)[d.rarity] || 0.001) * 0.8 + r() * 3.6 })).sort((a, b) => b.v - a.v).map(x => x.d);
     // Each row has a creature, an artifact or enchantment, and something different again, so the choice is a real one.
     const out: CardDef[] = [], is = (...t: string[]) => (d: CardDef) => kindOf(d) === 'other' && t.some(x => d.types.includes(x)), turn = k + run.floor;
     const grab = (f: (d: CardDef) => boolean) => { const d = scored.find(x => f(x) && !out.includes(x)); if (d) { out.push(d); used.add(d.name); } };
@@ -304,6 +340,7 @@ function shorten(run: Run): Run {
 export async function load(): Promise<Run | null> {
   const run = await kv.get<Run>(at('run'));
   if (!run || run.v !== 1) return null;
+  await meet(run.commander).catch(() => null);
   try {
     const f = (l: CardDef[]) => l.map(renew);
     run.commander = renew(run.commander); run.deck = f(run.deck); run.side = f(run.side);

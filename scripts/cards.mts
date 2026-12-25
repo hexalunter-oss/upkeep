@@ -5,19 +5,24 @@
  * https://scryfall.com/docs/api/bulk-data. This reads the "Oracle Cards" file (one entry per card), sorts out
  * which cards the game can run by itself, and writes small files split by color identity into dist/cards.
  *
- *   npm run cards                 download and write
- *   npm run cards -- file.jsonl   use a file already on disk
+ * It also works out the cards that go best with each commander, in scripts/compat.mts.
+ *
+ *   npm run cards                              download and write
+ *   npm run cards -- cards.jsonl tags.jsonl    use files already on disk
+ *   npm run cards -- --check                   also report how well the pairings match official decks
  */
 import { createReadStream } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 import { fromApi, type ApiCard } from '../src/engine/cards.ts';
-import { fromRow, key, toRow, type CardIndex, type Row } from '../src/game/rows.ts';
+import { fromRow, key, toRow, type CardIndex, type FitFile, type Row } from '../src/game/rows.ts';
+import { compat, type Item, type Tag } from './compat.mts';
 
 const OUT = 'dist/cards', AGENT = { 'User-Agent': 'commander-tower-game/1.0', Accept: 'application/json;q=0.9,*/*;q=0.8' };
-type Full = ApiCard & { legalities?: Record<string, string>; games?: string[]; set_type?: string };
+type Full = ApiCard & { legalities?: Record<string, string>; games?: string[]; set_type?: string; oracle_id?: string; keywords?: string[] };
+const files = process.argv.slice(2).filter(a => !a.startsWith('--')), check = process.argv.includes('--check');
 
 async function get(url: string): Promise<Response> {
   for (let n = 1; ; n++) {
@@ -29,11 +34,11 @@ async function get(url: string): Promise<Response> {
     await new Promise(ok => setTimeout(ok, 35_000 * n));
   }
 }
-async function source(file?: string): Promise<NodeJS.ReadableStream> {
+async function source(type: string, file?: string): Promise<NodeJS.ReadableStream> {
   if (file) return file.endsWith('.gz') ? createReadStream(file).pipe(createGunzip()) : createReadStream(file);
   const list = await (await get('https://api.scryfall.com/bulk-data')).json() as { data: { type: string; jsonl_download_uri?: string }[] };
-  const url = list.data.find(b => b.type === 'oracle_cards')?.jsonl_download_uri;
-  if (!url) throw new Error('Scryfall no longer lists the Oracle Cards file where this expects it.');
+  const url = list.data.find(b => b.type === type)?.jsonl_download_uri;
+  if (!url) throw new Error(`Scryfall no longer lists the ${type} file where this expects it.`);
   const r = await get(url), body = Readable.fromWeb(r.body as never);
   return r.headers.get('content-encoding') === 'gzip' ? body : body.pipe(createGunzip());
 }
@@ -41,16 +46,20 @@ async function source(file?: string): Promise<NodeJS.ReadableStream> {
 const usable = (c: Full) => c.legalities?.commander === 'legal' && (c.games?.includes('paper') ?? true) && (c.layout ?? 'normal') === 'normal' && !!c.image_uris
   && !/Planeswalker|Battle|Saga/.test(c.type_line ?? '') && !['funny', 'memorabilia', 'token'].includes(c.set_type ?? '');
 
-const auto = new Map<string, Row[]>(), more = new Map<string, Row[]>(), basics: Row[] = [], names = new Set<string>();
+const auto = new Map<string, Row[]>(), more = new Map<string, Row[]>(), basics: Row[] = [], names = new Set<string>(), items: Item[] = [];
 let seen = 0, odd = 0;
-for await (const line of createInterface({ input: await source(process.argv[2]), crlfDelay: Infinity })) {
+for await (const line of createInterface({ input: await source('oracle_cards', files[0]), crlfDelay: Infinity })) {
   if (!line.startsWith('{')) continue;
   const c = JSON.parse(line) as Full; seen++;
+  // Every legal card helps find patterns, even those the game leaves out.
+  const item: Item | null = c.legalities?.commander === 'legal' && c.oracle_id && !/\bLand\b/.test(c.type_line ?? '') ? { oid: c.oracle_id, name: c.name, type: c.type_line ?? '', ci: c.color_identity ?? [], keywords: c.keywords ?? [], rank: c.edhrec_rank ?? 32000, pick: false, lead: false } : null;
+  if (item) items.push(item);
   if (!usable(c) || names.has(c.name)) continue;
   const row = toRow(c); if (!row) { odd++; continue; }
   names.add(c.name);
   if (/^Basic Land/.test(c.type_line ?? '') && !/Snow/.test(c.type_line ?? '')) { basics.push(row); continue; }
-  const to = fromApi(c).left.length ? more : auto, k = key(c.color_identity ?? []);
+  const d = fromApi(c), to = d.left.length ? more : auto, k = key(c.color_identity ?? []);
+  if (item) { item.pick = !d.left.length; item.lead = d.types.includes('creature') && (d.supers.includes('legendary') || /can be your commander/i.test(d.text)); }
   to.set(k, [...(to.get(k) ?? []), row]);
 }
 
@@ -67,5 +76,21 @@ for (const k of new Set([...auto.keys(), ...more.keys()])) {
   // Most played first.
   for (const [name, list] of [[k, a], [`${k}-more`, m]] as const) await writeFile(`${OUT}/${name}.json`, JSON.stringify(list.sort((x, y) => x[9] - y[9])));
 }
+// Which cards belong with which commander.
+const tags: Tag[] = [];
+for await (const line of createInterface({ input: await source('oracle_tags', files[1]), crlfDelay: Infinity })) if (line.startsWith('{')) tags.push(JSON.parse(line) as Tag);
+const fit = compat(items, tags, JSON.parse(await readFile(new URL('../data/decks.json', import.meta.url), 'utf8')));
+if (check) { const r = fit.check(); console.log(`Against ${r.decks} official decks, a commander's top 25 holds ${r.lift.toFixed(1)}x as many of the deck's real cards as chance would.`); }
+let led = 0;
+for (const k of Object.keys(counts)) {
+  const out: FitFile = { why: [''], of: {} }, say = new Map([['', 0]]);
+  for (const c of items) {
+    if (!c.lead || key(c.ci) !== k) continue;
+    const best = fit.best(c.name); if (!best.length) continue;
+    out.of[c.name] = best.map(m => { if (!say.has(m.why)) { say.set(m.why, out.why.length); out.why.push(m.why); } return [m.name, say.get(m.why)!]; }); led++;
+  }
+  await writeFile(`${OUT}/${k}-fit.json`, JSON.stringify(out));
+}
+if (led < 1500) throw new Error(`Only found pairings for ${led} commanders. Not publishing that.`);
 await writeFile(`${OUT}/index.json`, JSON.stringify({ at: new Date().toISOString().slice(0, 10), counts, basics } satisfies CardIndex));
-console.log(`${total} cards from ${seen}: ${runs} run by themselves (${Math.round(100 * runs / total)}%), ${total - runs - basics.length} partly by hand, ${odd} skipped for missing pictures.`);
+console.log(`${total} cards from ${seen}: ${runs} run by themselves (${Math.round(100 * runs / total)}%), ${total - runs - basics.length} partly by hand, ${odd} skipped for missing pictures. Pairings for ${led} commanders.`);

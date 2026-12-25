@@ -5,7 +5,7 @@ import type { Door, Run } from '../src/game/run';
 // Invented cards, served the way the published card files are.
 let size = 0, r: typeof import('../src/game/run');
 const row = (k: number, land = false): Row => [`${land ? 'Place' : 'Card'} ${k}`, land ? '' : '{1}{G}', land ? 0 : 2, land ? 'Land' : k % 3 ? 'Creature — Tester' : ['Sorcery', 'Artifact', 'Enchantment', 'Instant'][(k / 3) % 4], land ? '{T}: Add {G} or {W}.' : k % 3 ? '' : (k / 3) % 4 === 1 ? 'When this artifact enters, draw a card.' : (k / 3) % 4 === 2 ? 'When this enchantment enters, draw a card.' : 'Draw a card.', '2', '2', 'G', k % 4, k * 9, `front/1/2/${String(k).padStart(8, land ? 'a' : '0')}-1234-1234-1234-123456789abc.webp`, ''];
-const files = (): Record<string, unknown> => ({ 'cards/index.json': { at: '', counts: { g: [size, 0], wg: [12, 0] }, basics: [] }, 'cards/g.json': Array.from({ length: size }, (_, k) => row(k)), 'cards/wg.json': Array.from({ length: 12 }, (_, k) => row(k, true)) });
+const files = (): Record<string, unknown> => ({ 'cards/index.json': { at: '', counts: { g: [size, 0], wg: [12, 0] }, basics: [] }, 'cards/g.json': Array.from({ length: size }, (_, k) => row(k)), 'cards/wg.json': Array.from({ length: 12 }, (_, k) => row(k, true)), 'cards/g-fit.json': { why: ['', 'Testers'], of: { Cap: Array.from({ length: 40 }, (_, k) => [`Card ${k * 7 + 1}`, 1]) } } });
 beforeEach(async () => { vi.resetModules(); vi.stubGlobal('location', { protocol: 'https:' }); vi.stubGlobal('fetch', async (u: string) => new Response(JSON.stringify(files()[u] ?? []))); r = await import('../src/game/run'); });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -26,7 +26,7 @@ describe('rewards', () => {
     size = 600; let run = climb(); const all: string[] = [];
     for (let floor = 1; floor <= 4; floor++) {
       run = await r.deal({ ...run, floor }, door); all.push(...shown(run)); expect(run.offers.length).toBeGreaterThanOrEqual(5);
-      const again = await r.redeal(run, door); expect(again).not.toBeNull(); all.push(...again!.offers[0].cards.map(d => d.name)); expect(again!.rerolls).toBe(0);
+      const again = await r.redeal(run, door); expect(again).not.toBeNull(); all.push(...again!.offers[0].cards.map(d => d.name).filter(n => n !== again!.offers[0].perfect)); expect(again!.rerolls).toBe(0);
       run = { ...again!, rerolls: 1 };
     }
     expect(new Set(all).size).toBe(all.length);
@@ -53,5 +53,24 @@ describe('what comes out', () => {
   it('adds without a swap when cards were benched', async () => {
     const { crs } = await three(), short = climb({ deck: crs.slice(0, 38) }), full = climb({ deck: crs.slice(0, 39) }); expect(r.hasRoom(short)).toBe(true); expect(r.hasRoom(full)).toBe(false);
     expect(r.take(short, crs[60], -1).deck.length).toBe(39); expect(r.take(short, crs[60], -1).side.length).toBe(0);
+  });
+});
+
+describe('perfect matches', () => {
+  it('turn up now and then, never more than a couple of floors apart, and stay through a reroll', async () => {
+    size = 900; let hits = 0, floors = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      let run = climb({ seed, goalMet: false }), dry = 0;
+      for (let floor = 1; floor <= 4; floor++) {
+        run = await r.deal({ ...run, floor, rerolls: 1 }, door); floors++; const set = run.offers.filter(o => o.perfect); expect(set.length).toBeLessThanOrEqual(1);
+        if (set.length) { hits++; dry = 0; expect(set[0].cards.map(d => d.name)).toContain(set[0].perfect); expect(set[0].why).toBe('Testers'); const again = await r.redeal({ ...run, offers: [set[0]] }, door); expect(again!.offers[0].perfect).toBe(set[0].perfect); expect(again!.offers[0].cards.map(d => d.name)).toContain(set[0].perfect); }
+        else expect(++dry).toBeLessThanOrEqual(2);
+      }
+    }
+    expect(hits / floors).toBeGreaterThan(0.35); expect(hits / floors).toBeLessThan(0.8);
+  });
+  it('are worth more to the deck, so they aren’t the first to be cut', async () => {
+    size = 900; const { pool } = await import('../src/game/api'), all = await pool(['G']), by = (n: string) => all.find(d => d.name === n)!; const run = climb(); await r.meet(run.commander);
+    expect(r.bond(by('Card 1'), run.commander)).toBeGreaterThan(3); expect(r.bond(by('Card 2'), run.commander)).toBe(0); expect(r.bondWhy(by('Card 1'), run.commander)).toBe('Testers');
   });
 });

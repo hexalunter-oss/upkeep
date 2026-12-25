@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { FORMATS } from '../engine/setup';
 import type { CardDef, Color } from '../engine/types';
-import { basics, commanders, poolSize, rest } from '../game/api';
+import { basics, poolSize, rest } from '../game/api';
 import { canSignIn, forget, showButton, type Me } from '../game/google';
 import { shrink } from '../game/mat';
-import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, cutFor, deal, hasRoom, kindOf, missedLeast, redeal, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, type Run } from '../game/run';
+import { BOONS, formatOf, GOALS, goalDone, goalText, isLand, lastPlayer, lean, load, loadMat, makeBoons, makeDoors, allCommanders, bond, bondWhy, cutFor, deal, hasRoom, kindOf, missedLeast, redeal, offerCommanders, openDoor, ready, save, saveMat, setPlayer, startRun, take, TOP, TWISTS, warm, type Run } from '../game/run';
 import { Bar, COLOR_NAME, Dot, Dots, Face, MatPick, Sheet, Tower } from './bits';
 import { Board } from './Board';
 import { Preview } from './preview';
@@ -131,7 +131,7 @@ function Home({ run, go, fresh, me, player }: { run: Run | null; go: () => void;
       {on && <p className="soft"><Dots cs={run.colors} /> {run.commander.name}, {run.tries} {run.tries === 1 ? 'try' : 'tries'} left</p>}
     </div>
     <Tower floor={on ? run.floor : 0} top={TOP} big />
-    <footer>Upkeep is unofficial Fan Content permitted under the Fan Content Policy. Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data and images come from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>, which is not affiliated with this game.</footer>
+    <footer>Upkeep is unofficial Fan Content permitted under the Fan Content Policy. Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data and images come from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>, which is not affiliated with this game. Commander pairings draw on Scryfall Tagger’s community tags and official deck lists from <a href="https://mtgjson.com" target="_blank" rel="noreferrer">MTGJSON</a>.</footer>
   </main>;
 }
 
@@ -156,7 +156,7 @@ function SignIn({ close, done }: { close: () => void; done: (me: Me) => void }) 
 
 function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
   const [cs, setCs] = useState<Color[]>([]), [format, setFormat] = useState('standard'), [byHand, setByHand] = useState(false);
-  const [list, setList] = useState<CardDef[] | null>(null), [all, setAll] = useState<CardDef[]>([]), [find, setFind] = useState('');
+  const [list, setList] = useState<CardDef[] | null>(null), [all, setAll] = useState<CardDef[]>([]), [browse, setBrowse] = useState(false);
   const [busy, setBusy] = useState<{ text: string; f: number } | null>(null), [err, setErr] = useState('');
   const seed = useRef(Math.floor(Math.random() * 1e9));
   const [size, setSize] = useState<number | null>(null);
@@ -164,7 +164,7 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
   const flip = (c: Color) => setCs(x => (x.includes(c) ? x.filter(y => y !== c) : x.length < 3 ? (['W', 'U', 'B', 'R', 'G'] as Color[]).filter(y => x.includes(y) || y === c) : x));
   const offer = async () => {
     setErr(''); setBusy({ text: 'Finding commanders', f: 0.4 });
-    try { seed.current++; const o = await offerCommanders(cs, byHand, seed.current); if (!o.length) throw new Error('No commanders in exactly those colors run on their own yet. Try other colors, or include cards you resolve by hand.'); setList(o); setAll((await commanders(cs, byHand)).filter(d => byHand || ready(d))); } catch (e) { setErr(why(e)); }
+    try { seed.current++; const o = await offerCommanders(cs, seed.current, (list ?? []).map(d => d.name)); if (!o.length) throw new Error('No commanders in exactly those colors. Try another combination.'); setList(o); setAll(await allCommanders(cs)); } catch (e) { setErr(why(e)); }
     setBusy(null);
   };
   const start = async (commander: CardDef) => {
@@ -173,9 +173,9 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
     try { done(await startRun({ colors: cs, format, byHand, commander, seed: seed.current, onProgress: f => on && setBusy({ text: 'Building your first deck', f }) })); } catch (e) { on = false; setErr(why(e)); setBusy(null); }
   };
   if (busy) return <main className="page"><nav /><Loading f={busy.f} text={busy.text} /></main>;
-  const F = FORMATS.find(f => f.id === format)!, hits = find.length > 1 ? all.filter(d => d.name.toLowerCase().includes(find.toLowerCase())).slice(0, 12) : list ?? [];
+  const F = FORMATS.find(f => f.id === format)!;
   return <main className="page">
-    <nav><button className="link quiet" onClick={list ? () => { setList(null); setFind(''); } : back}>Back</button></nav>
+    <nav><button className="link quiet" onClick={list ? () => setList(null) : back}>Back</button></nav>
     {err && <p className="err" role="alert">{err}</p>}
     {!list ? <div className="center setup">
       <h1>{cs.length ? LIST(cs.map((c, i) => (i ? COLOR_NAME[c].toLowerCase() : COLOR_NAME[c]))) : 'Pick your colors'}</h1>
@@ -187,11 +187,26 @@ function Setup({ back, done }: { back: () => void; done: (r: Run) => void }) {
       <button className="btn main" disabled={!cs.length} onClick={offer}>Choose a commander</button>
     </div> : <div className="center">
       <h1>Who’s leading?</h1>
-      <div className="trio">{hits.map(d => <button key={d.id} className="offer" onClick={() => start(d)}><Face d={d} eager /><span>{lean(d).name}{d.left.length > 0 && <small>Partly by hand</small>}</span></button>)}{!hits.length && <p className="soft">No commander by that name in these colors.</p>}</div>
-      <div className="under">{all.length > 3 && <button className="btn" onClick={offer}>Show three others</button>}<input id="find" type="search" placeholder={`Or search ${all.length} by name`} value={find} onChange={e => setFind(e.target.value)} /></div>
+      <div className="trio">{list.map(d => <button key={d.id} className="offer" onClick={() => start(d)}><Face d={d} eager /><span>{lean(d).name}{d.left.length > 0 && <small>{HANDS(d)}</small>}</span></button>)}</div>
+      <div className="under">{all.length > 3 && <button className="btn" onClick={offer}>Show three others</button>}<button className="btn" onClick={() => setBrowse(true)}>See all {all.length}</button></div>
+      {browse && <Commanders all={all} pick={d => { setBrowse(false); void start(d); }} close={() => setBrowse(false)} />}
       <p className="soft touch">Hold a card to see it larger.</p>
     </div>}
   </main>;
+}
+
+/** How much of a card is left to the player. */
+const HANDS = (d: CardDef) => (d.left.length === 1 ? 'You do one part by hand' : `You do ${d.left.length} parts by hand`);
+
+/** Every commander in the chosen colors, most played first. */
+function Commanders({ all, pick, close }: { all: CardDef[]; pick: (d: CardDef) => void; close: () => void }) {
+  const [find, setFind] = useState(''), [only, setOnly] = useState(false), auto = all.filter(ready).length;
+  const hits = all.filter(d => (!only || ready(d)) && (find.length < 2 || `${d.name} ${d.type} ${d.text}`.toLowerCase().includes(find.toLowerCase())));
+  return <Sheet wide title="Choose a commander" sub="Most played first. Where a part is yours to do, the game stops at the right moment and shows you." onClose={close}>
+    <div className="filters"><input id="find" type="search" placeholder="Name, type or ability" value={find} onChange={e => setFind(e.target.value)} /><div className="seg"><button aria-pressed={!only} onClick={() => setOnly(false)}>All {all.length}</button><button aria-pressed={only} onClick={() => setOnly(true)}>Fully automatic {auto}</button></div></div>
+    <div className="grid">{hits.map(d => <button key={d.id} className="pickable" onClick={() => pick(d)}><Face d={d} />{d.left.length > 0 && <small className="hands">{HANDS(d)}</small>}</button>)}</div>
+    {!hits.length && <p className="soft">Nothing matches that.</p>}
+  </Sheet>;
 }
 
 function Doors({ run, open, children }: { run: Run; open: (k: number) => void; children?: ReactNode }) {
@@ -212,6 +227,9 @@ function Doors({ run, open, children }: { run: Run; open: (k: number) => void; c
 
 /** What to call a card in a sentence. */
 const typeName = (d: CardDef) => (isLand(d) ? 'Land' : ['creature', 'enchantment', 'artifact', 'instant', 'sorcery'].filter(t => d.types.includes(t)).map((t, i) => (i ? t : t[0].toUpperCase() + t.slice(1))).slice(0, 1).join('') || 'Card');
+/** A commander's name the way people say it. */
+const short = (d: CardDef) => d.name.split(',')[0];
+const BELONGS = (d: CardDef, c: CardDef) => { const w = bondWhy(d, c); return `Goes with ${short(c)}${w ? `: ${w}` : ''}`; };
 const KINDS = { creature: 'creature', other: 'noncreature card', land: 'land' };
 
 /** Two steps: choose a card, then see it beside the one it replaces and say yes. */
@@ -232,8 +250,8 @@ function Reward({ run, put, done, fail }: { run: Run; put: (r: Run) => void; don
       <h1>{gone ? `Swap in ${pick.name}?` : `Add ${pick.name}?`}</h1>
       <p className="soft">{gone ? `Your deck always has ${size} cards, so one comes out to make room.` : 'Your deck has room, so nothing has to come out.'}</p>
       <div className="trade">
-        <figure><figcaption><b className="in">Goes in</b></figcaption><Face d={pick} eager /><small>{typeName(pick)}</small></figure>
-        {gone && <><span className="arrow" aria-hidden /><figure><figcaption><b className="gone">Comes out</b></figcaption><Face d={gone} eager /><small>{out !== null ? 'Your choice' : kindOf(gone) === kind ? `Your weakest ${KINDS[kind]}` : 'Your weakest card'}{same > 1 ? `, one of ${same}` : ''}</small><button className="link" onClick={() => setChoosing(true)}>Choose a different one</button></figure></>}
+        <figure><figcaption><b className="in">Goes in</b></figcaption><Face d={pick} eager /><small>{typeName(pick)}{bond(pick, run.commander) > 0 && <><br /><b className="goes">{BELONGS(pick, run.commander)}</b></>}</small></figure>
+        {gone && <><span className="arrow" aria-hidden /><figure><figcaption><b className="gone">Comes out</b></figcaption><Face d={gone} eager /><small>{out !== null ? 'Your choice' : kindOf(gone) === kind ? `Your weakest ${KINDS[kind]}` : 'Your weakest card'}{same > 1 ? `, one of ${same}` : ''}{bond(gone, run.commander) > 0 && <><br /><b className="goes">{BELONGS(gone, run.commander)}</b></>}</small><button className="link" onClick={() => setChoosing(true)}>Choose a different one</button></figure></>}
       </div>
       <div className="under"><button className="btn main" onClick={() => next(take(run, pick, cut), gone ? `${pick.name} is in. ${gone.supers.includes('basic') ? `One ${gone.name} came out.` : `${gone.name} is on your bench.`}` : `${pick.name} is in your deck.`)}>{gone ? 'Swap them' : 'Add it'}</button><button className="btn" onClick={() => { setPick(null); setOut(null); }}>Back to the three cards</button></div>
       <p className="soft touch">Hold a card to see it larger.</p>
@@ -243,9 +261,9 @@ function Reward({ run, put, done, fail }: { run: Run; put: (r: Run) => void; don
   const lands = offer.cards.every(isLand);
   return <div className="center">
     {steps}
-    <h1>{lands ? 'Choose a land' : offer.rare ? 'Choose a rare card' : 'Choose a card'}</h1>
-    <p className="soft" role="status">{note || (at === 1 ? `You won floor ${run.floor}${run.goalMet ? ' and its bonus, so there’s an extra rare' : ''}. ` : '')}{!note && (n > 1 ? `Reward ${at} of ${n}. ` : '')}{!note && 'Tap one to see what it would replace.'}</p>
-    <div className="trio">{offer.cards.map(d => <button key={d.id} className="offer" onClick={() => { setNote(''); setPick(d); }}><Face d={d} eager /><span className="kindname">{typeName(d)}{d.left.length > 0 && <small>Partly by hand</small>}</span></button>)}</div>
+    <h1>{offer.perfect ? 'A perfect match' : lands ? 'Choose a land' : offer.rare ? 'Choose a rare card' : 'Choose a card'}</h1>
+    <p className="soft" role="status">{note || (at === 1 ? `You won floor ${run.floor}${run.goalMet ? ' and its bonus, so there’s an extra rare' : ''}. ` : '')}{!note && (n > 1 ? `Reward ${at} of ${n}. ` : '')}{!note && !offer.perfect && 'Tap one to see what it would replace.'}{offer.perfect && ` ${offer.perfect} was made for ${short(run.commander)}${offer.why ? `: it’s all about ${offer.why}` : ''}.`}</p>
+    <div className="trio">{offer.cards.map(d => <button key={d.id} className={`offer${d.name === offer.perfect ? ' perfect' : ''}`} onClick={() => { setNote(''); setPick(d); }}><Face d={d} eager /><span className="kindname">{d.name === offer.perfect ? <b className="goes">Perfect match</b> : typeName(d)}{d.name !== offer.perfect && bond(d, run.commander) > 0 && <small className="goes">{BELONGS(d, run.commander)}</small>}{d.left.length > 0 && <small>Partly by hand</small>}</span></button>)}</div>
     <p className="soft touch">Hold a card to see it larger.</p>
     <div className="under"><button className="btn" onClick={() => next(run, '')}>Skip these</button><button className="btn" disabled={!run.rerolls || busy} onClick={redo}>Show three others{run.rerolls > 1 ? ` (${run.rerolls})` : ''}</button></div>
   </div>;
@@ -285,7 +303,7 @@ function Curve({ deck }: { deck: CardDef[] }) {
 }
 
 function DeckView({ run, put, close }: { run: Run; put: (r: Run) => void; close: () => void }) {
-  const size = formatOf(run).size, n = run.deck.length + 1;
+  const size = formatOf(run).size, n = run.deck.length + 1, together = run.deck.filter(d => bond(d, run.commander) > 0).length;
   const groups = useMemo(() => {
     const g = new Map<string, { d: CardDef; i: number; n: number }[]>();
     run.deck.forEach((d, i) => { const k = isLand(d) ? 'Lands' : d.types.includes('creature') ? 'Creatures' : 'Everything else', l = g.get(k) ?? []; const e = l.find(x => x.d.name === d.name); if (e) e.n++; else l.push({ d, i, n: 1 }); g.set(k, l); });
@@ -295,6 +313,7 @@ function DeckView({ run, put, close }: { run: Run; put: (r: Run) => void; close:
   const back = (i: number) => { const side = [...run.side], [d] = side.splice(i, 1); put({ ...run, side, deck: [...run.deck, d] }); };
   return <Sheet wide title="Your deck" sub={`${n} of ${size} cards${n < size ? '. Basic lands fill the gap when you sit down.' : n > size ? '. The weakest cards sit out when you sit down.' : '. Tap a card to bench it.'}`} onClose={close}>
     <Curve deck={run.deck} />
+    {together > 0 && <p className="goes">{together} {together === 1 ? 'card goes' : 'cards go'} especially well with {short(run.commander)}.</p>}
     <h3>Commander</h3><div className="grid"><div className="pickable"><Face d={run.commander} /></div></div>
     {run.side.length > 0 && <><h3>On the bench</h3><div className="grid">{run.side.map((d, i) => <button key={i} className="pickable benched" onClick={() => back(i)} title="Put back in"><Face d={d} /></button>)}</div></>}
     {groups.map(([k, l]) => <section key={k}><h3>{k} <small>{l.reduce((s, x) => s + x.n, 0)}</small></h3><div className="grid">{l.map(({ d, i, n }) => <button key={i} className="pickable" onClick={() => out(i)} title="Bench this"><Face d={d} />{n > 1 && <span className="count">{n}</span>}</button>)}</div></section>)}

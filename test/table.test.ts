@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { autoAnswer } from '../src/engine/ai';
 import { makeDef } from '../src/engine/cards';
 import { readCost } from '../src/engine/mana';
 import type { CardDef, Color } from '../src/engine/types';
@@ -49,3 +50,34 @@ it('holds opponents still while paused, then carries on', async () => {
   t.pause(false); await vi.advanceTimersByTimeAsync(20_000); expect(t.myTurn || !!t.prompt).toBe(true);
 });
 it('knows where a saved game picks up', async () => { expect(t.savedAt).toBe('here'); t.end(); await vi.advanceTimersByTimeAsync(100); expect(t.savedAt).toBe('turn'); });
+
+const zapFace = card('Zap Face', '{R}', 'Instant', 'Zap Face deals 2 damage to any target.');
+/** Lets time pass until something is asked, or it's your turn again. */
+const until = async (f: () => boolean) => { for (let k = 0; k < 400 && !f(); k++) { if (t.prompt?.t === 'ask') t.prompt.done(autoAnswer(t.g, 0, t.prompt.q)); await vi.advanceTimersByTimeAsync(100); } };
+
+it('gives you priority on their turn when you hold an instant', async () => {
+  put(t, 0, L.R); const zap = put(t, 0, zapFace, true); t.end(); await until(() => t.prompt?.t === 'window' || t.myTurn);
+  expect(t.prompt?.t).toBe('window'); expect(t.g.s.active).toBe(1); expect(t.g.whyNot(0, zap)).toBeNull();
+  const life = t.g.P(1).life; t.play(zap, { aim: { p: 1 } }); await vi.advanceTimersByTimeAsync(3000);
+  expect(t.g.P(1).life).toBe(life - 2); expect(t.g.s.active === 1 || t.myTurn).toBe(true); expect(t.prompt).toBeNull();
+});
+it('doesn’t stop when there’s nothing you could do', async () => { let stops = 0; t.end(); await until(() => { if (t.prompt?.t === 'window') stops++; return t.myTurn; }); expect(stops).toBe(0); expect(t.myTurn).toBe(true); });
+it('passes the rest of a turn in one go, then stops again next time', async () => {
+  put(t, 0, L.R); put(t, 0, zapFace, true); t.end(); await until(() => t.prompt?.t === 'window'); t.passTurn(); let stops = 0; await until(() => { if (t.prompt?.t === 'window') stops++; return t.myTurn; }); expect(stops).toBe(0);
+  t.end(); await until(() => t.prompt?.t === 'window' || t.myTurn); expect(t.prompt?.t).toBe('window');
+});
+it('lets you answer a spell before it resolves', async () => {
+  put(t, 0, L.R); const zap = put(t, 0, zapFace, true), bear = put(t, 1, card('Cub', '{0}', 'Creature — Tester', '', '2/2')), hex = put(t, 1, card('Growth', '{0}', 'Instant', 'Target creature gets +3/+3 until end of turn.'), true);
+  t.end(); await until(() => t.g.s.active === 1); const g = t.g; void g.cast(1, hex, { aim: g.ref(bear), free: true, anytime: true });
+  await until(() => t.prompt?.t === 'window' && t.prompt.when === 'spell'); expect(t.prompt).toMatchObject({ when: 'spell' }); t.play(zap, { aim: g.ref(bear) }); await vi.advanceTimersByTimeAsync(4000);
+  expect(g.i(bear).zone).toBe('gy');
+});
+it('stops at every step only when asked to', async () => {
+  put(t, 0, L.R); put(t, 0, zapFace, true); const steps = async () => { const seen = new Set<string>(); await until(() => { if (t.prompt?.t === 'window') { seen.add(t.prompt.when); t.pass(); } return t.myTurn; }); return seen; };
+  t.end(); expect((await steps()).has('upkeep')).toBe(false); PREFS.stops = 'always'; t.end(); const all = await steps(); expect(all.has('upkeep') && all.has('draw') && all.has('end')).toBe(true); PREFS.stops = 'never'; t.end(); expect((await steps()).size).toBe(0);
+});
+it('stops for abilities only you can carry out, with the tools to do it', async () => {
+  const odd = card('Oddity', '{0}', 'Creature — Tester', 'When this creature enters, rewind the evening and argue about it.', '1/1'); expect(odd.left.length).toBe(1);
+  const id = put(t, 0, odd, true); t.play(id); await until(() => t.prompt?.t === 'window'); expect(t.prompt).toMatchObject({ when: 'hand', src: id });
+  const n = t.g.P(0).hand.length; t.hand(g => g.draw(0, 1), 'You draw by hand'); expect(t.g.P(0).hand.length).toBe(n + 1); t.pass(); await vi.advanceTimersByTimeAsync(2000); expect(t.busy).toBe(false); expect(t.myTurn).toBe(true);
+});

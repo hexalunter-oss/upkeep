@@ -190,6 +190,14 @@ describe('more kinds of cards', () => {
     expect(card('Plague', '{1}{B}', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has infect.').left.length).toBe(1);
     expect(card('Shelf', '{1}{G}', 'Creature — Tester', '{T}: Return target Saga card from your graveyard to your hand.', '1/1').left.length).toBe(1);
   });
+  it('wakes a god once you’re devoted enough', () => {
+    const g = table(), d = card('Drowsy God', '{2}{G}', 'Legendary Enchantment Creature — God', "Indestructible\nAs long as your devotion to green is less than three, Drowsy God isn't a creature.", '5/5'); expect(d.left).toEqual([]);
+    const id = put(g, 0, d); expect(g.isType(id, 'creature')).toBe(false); put(g, 0, body('Fan', '1/1')); put(g, 0, card('Fan Two', '{G}', 'Creature — Tester', '', '1/1')); expect(g.isType(id, 'creature')).toBe(true);
+  });
+  it('tells where a spell was cast from and what it was aimed at', async () => {
+    const g = table(), w = put(g, 0, card('Watcher', '{1}', 'Creature — Tester', 'Whenever you cast a spell from anywhere other than your hand, you gain 1 life.\nWhenever you cast a spell that targets a creature you control, you gain 5 life.', '2/2'));
+    await says(g, 0, card('Pat', '{W}', 'Instant', 'Target creature gets +1/+1 until end of turn.'), w); expect(g.P(0).life).toBe(25); lands(g, 0, 'G', 3); await g.cast(0, g.P(0).cmd[0]); expect(g.P(0).life).toBe(26);
+  });
   it('knows when an attacker got through', async () => {
     const g = table(), a = put(g, 0, body('Sneak', '1/1', "Whenever this creature attacks and isn't blocked, it gets +2/+0 until end of turn.")); await g.attack(0, [{ id: a, at: 1 }]); expect(g.P(1).life).toBe(17);
   });

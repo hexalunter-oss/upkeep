@@ -9,6 +9,9 @@ import type { CardDef, Color } from '../engine/types';
 export type Row = [name: string, mana: string, cmc: number, type: string, text: string, power: string, tough: string, colors: string, rarity: number, rank: number, pic: string, page: string];
 export interface CardIndex { at: string; counts: Record<string, [auto: number, more: number]>; basics: Row[] }
 
+/** The cards that go best with each commander, best first, and why. */
+export interface FitFile { why: string[]; of: Record<string, [card: string, why: number][]> }
+
 const RARITY = ['common', 'uncommon', 'rare', 'mythic'], PICS = 'https://cards.scryfall.io/', PAGE = 'https://scryfall.com/card/';
 export const key = (cs: readonly string[]) => ['W', 'U', 'B', 'R', 'G'].filter(c => cs.includes(c)).join('').toLowerCase() || 'c';
 

@@ -1,6 +1,6 @@
 import { fromApi, type ApiCard } from '../engine/cards';
 import type { CardDef, Color } from '../engine/types';
-import { fromRow, key, type CardIndex, type Row } from './rows';
+import { fromRow, key, type CardIndex, type FitFile, type Row } from './rows';
 import { kv } from './store';
 
 /**
@@ -155,6 +155,17 @@ export async function pool(cs: Color[], opt: Want & { deep?: boolean } = {}): Pr
 export async function poolSize(cs: Color[], byHand: boolean): Promise<number | null> {
   const ix = await cardIndex();
   return ix && within(cs).reduce((n, k) => n + (ix.counts[k]?.[0] ?? 0) + (byHand ? ix.counts[k]?.[1] ?? 0 : 0), 0);
+}
+const fitFiles = new Map<string, Promise<FitFile | null>>();
+/** The cards that go best with a commander, best first, with a short reason. Empty when nothing's been published for it. */
+export async function matches(commander: CardDef): Promise<Map<string, { place: number; why: string }>> {
+  const ix = await cardIndex(), k = key(commander.ci), out = new Map<string, { place: number; why: string }>();
+  if (!ix) return out;
+  if (!fitFiles.has(k)) fitFiles.set(k, fetch(`cards/${k}-fit.json`).then(r => (r.ok ? r.json() as Promise<FitFile> : null)).catch(() => null));
+  const file = await fitFiles.get(k)!;
+  if (!file) fitFiles.delete(k);
+  file?.of[commander.name]?.forEach(([name, why], place) => out.set(name, { place, why: file.why[why] ?? '' }));
+  return out;
 }
 const leads = (d: CardDef) => d.types.includes('creature') && (d.supers.includes('legendary') || /can be your commander/i.test(d.text));
 export async function commanders(cs: Color[], byHand = false): Promise<CardDef[]> {

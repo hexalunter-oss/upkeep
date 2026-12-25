@@ -72,7 +72,7 @@ export function Preview() {
   const kw = [...new Set(d.kw)].filter(k => REMIND[k]).slice(0, 4), now = cid ? extra.current?.(cid) : null;
   return <div className={`preview${on.held ? ' held' : ''}`} style={{ ...at, width: w }} aria-hidden>
     {d.img ? <img className="face" src={d.imgBig || d.img} style={{ backgroundImage: `url("${d.img}")`, backgroundSize: 'cover' }} alt="" /> : <Plain d={d} />}
-    {(kw.length > 0 || now || d.left.length > 0) && <div className="notes">{now}{kw.map(k => <p key={k}><b>{k[0].toUpperCase() + k.slice(1)}</b> {REMIND[k]}</p>)}{d.left.length > 0 && <p><b>By hand</b> {d.left.join(' ')}</p>}</div>}
+    {(kw.length > 0 || now || d.left.length > 0) && <div className="notes">{now}{kw.map(k => <p key={k}><b>{k[0].toUpperCase() + k.slice(1)}</b> {REMIND[k]}</p>)}{d.left.length > 0 && <p><b>By hand</b> {d.left.join(' ').replace(/~/g, d.name.split(',')[0])}</p>}</div>}
   </div>;
 }
 const Plain = ({ d }: { d: CardDef }) => <div className="face tile" data-c={d.colors.length > 1 ? 'M' : d.colors[0] ?? 'C'}><strong>{d.name}</strong><small>{d.type}</small><p>{d.text}</p>{d.power !== undefined && <em>{d.power}/{d.tough}</em>}</div>;

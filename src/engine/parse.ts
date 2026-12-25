@@ -196,7 +196,7 @@ export function cond(s: string): Cond | null {
   if (/^an opponent lost life this turn$/.test(s)) return { c: 'lostLife' };
   if (/^(it|this spell|~) was kicked$/.test(s)) return { c: 'kicked' };
   if (/^you cast it$/.test(s)) return { c: 'wasCast' };
-  if (/^~ is attacking$/.test(s)) return { c: 'selfAttacking' };
+  if (/^(~|it) is attacking$|^it['’]s attacking$/.test(s)) return { c: 'selfAttacking' };
   if (/^(~|it) has a \+1\/\+1 counter on it$/.test(s)) return { c: 'hasCounter' };
   if (/^(~|it) is monstrous$/.test(s)) return { c: 'monstrous' };
   if ((m = s.match(new RegExp(`^(?:there are )?${N} or more (.+?) (?:are )?in your graveyard$`)))) {
@@ -581,6 +581,15 @@ export function event(s: string): { on: Event[]; it?: Sel; that?: Who; once?: bo
   if ((m = s.match(/^(you cast a spell that targets ~|~ becomes the target of (?:a|an instant or sorcery) spell(?: or ability)?( you control| an opponent controls)?)$/))) {
     const mine = s.startsWith('you'); return { on: [{ e: 'targeted', by: mine || m[2] === ' you control' ? 'you' : m[2] ? 'opp' : 'any', spell: !/ability/.test(s) }], it: { k: 'self' } };
   }
+  if (/^you scry( or surveil)?$|^you surveil$/.test(s)) return { on: [{ e: 'scry' }] };
+  if ((m = s.match(/^you cast your first (spell) during each opponent['’]s turn$/))) return { on: [{ e: 'cast', f: { any: [{}] }, who: 'you', nth: 1, away: true }] };
+  if ((m = s.match(/^you cast (?:a|an) (.+?) from anywhere other than your hand$/))) { const n = noun(m[1]); return n && !n.rest && n.kind === 'spell' ? { on: [{ e: 'cast', f: n.f, who: 'you', notHand: true }] } : null; }
+  if ((m = s.match(/^you cast (?:a|an) (.+?) that targets (?:a|an|one or more) (.+)$/))) { const n = noun(m[1]), t = noun(m[2]); return n && !n.rest && n.kind === 'spell' && t && !t.rest && t.kind === 'perm' ? { on: [{ e: 'cast', f: n.f, who: 'you', at: t.f }] } : null; }
+  if ((m = s.match(new RegExp(`^you attack while creatures you control have total power ${N} or greater$`)))) return { on: [{ e: 'youattack', power: num(m[1]) }] };
+  if ((m = s.match(/^an? (.+?) becomes blocked$/))) { const n = noun(m[1]); return n && !n.rest && n.kind === 'perm' ? { on: [{ e: 'blocked', f: n.f }], it: { k: 'it' } } : null; }
+  if ((m = s.match(/^(an?|another) (.+?) is put into a graveyard from the battlefield$/))) { const n = noun(m[2]); return n && !n.rest && n.kind === 'perm' ? { on: [{ e: 'dies', f: { ...n.f, other: m[1] === 'another' || n.f.other } }], it: { k: 'it' } } : null; }
+  if (/^~ attacks for the first time each turn$/.test(s)) return { on: [{ e: 'attacks', self: true }], it: { k: 'self' }, that: 'defender', once: true };
+  if (/^the beginning of each of your postcombat main phases$/.test(s)) return { on: [{ e: 'main2', who: 'you' }] };
   if (/^you cycle ~$/.test(s)) return { on: [{ e: 'cycle' }], it: { k: 'self' } };
   if (/^you cycle a card$/.test(s)) return { on: [{ e: 'cycle', any: true }] };
   if (/^you cycle or discard a card$/.test(s)) return { on: [{ e: 'discard', who: 'you' }] };
@@ -700,6 +709,7 @@ function statics(l: string): Static | Static[] | null {
   l = l.replace(/\.$/, '');
   let m: RegExpMatchArray | null;
   const S = (x: Partial<Static>): Static => ({ k: 'static', s: 'pump', ...x }) as Static;
+  if ((m = l.match(new RegExp(`^As long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than ${N}, ~ isn['’]t a creature$`)))) return S({ s: 'god', n: num(m[3]), counter: colorOf(m[1]) + (m[2] ? colorOf(m[2]) : '') });
   let cd: Cond | undefined, r = l;
   if ((m = r.match(/^(?:As long as|During) (.+?), (.+)$/))) { const k = m[0].startsWith('During your turn') ? { c: 'yourTurn' as const } : cond(m[1]); if (!k) return null; cd = k; r = m[2].replace(/^it /, '~ '); }
   else if ((m = r.match(/^(.+) as long as (.+)$/))) { const k = cond(m[2]); if (!k) return null; cd = k; r = m[1]; }
@@ -779,7 +789,7 @@ export function normalize(name: string, text: string, legendary: boolean): strin
     .replace(/leave the battlefield/g, 'leaves the battlefield')
     // Planeswalkers aren't in the game, so "player or planeswalker" is just "player".
     .replace(/\b(target player|target opponent|a player|an opponent|each opponent) or planeswalker\b/g, '$1')
-    .replace(/\bcast or copy\b/g, 'cast').replace(/ and whenever you fully unlock a Room/g, '').replace(/^When ~ enter,/gm, 'When ~ enters,');
+    .replace(/\bcast or copy\b/g, 'cast').replace(/ and whenever you fully unlock a Room/g, '').replace(/^When ~ enter,/gm, 'When ~ enters,').replace(/^Whenever ~ attack,/gm, 'Whenever ~ attacks,').replace(/^When ~ die,/gm, 'When ~ dies,');
   return t.split('\n').map(x => x.trim()).filter(Boolean);
 }
 
@@ -790,6 +800,8 @@ export function parseCard(name: string, type: string, text: string): Parsed {
   const main = { targets: [], do: [] } as Body;
   let hasMain = false, modal: { min: number; max: number; list: Body[]; labels: string[] } | undefined;
   let sctx = new Ctx(false);
+  /** The game knows when this happens but not how to do it, so it stops there and shows you the words. */
+  const guide = (on: Event[], text: string) => { if (!spell) out.ab.push({ k: 'trig', on, text, targets: [], do: [{ op: 'byhand', text }] }); };
 
   for (const [w, c] of Object.entries(LANDS)) if (new RegExp(`Land.*— .*\\b${w}\\b`, 'i').test(type)) out.ab.push(tapFor([c]));
 
@@ -803,7 +815,10 @@ export function parseCard(name: string, type: string, text: string): Parsed {
       const mo = modes(lines, i);
       if (mo) {
         i += mo.used - 1;
-        if (!mo.m) { out.left.push(lines[i - mo.used + 1]); continue; }
+        if (!mo.m) {
+          const head = lines[i - mo.used + 1], at = head.match(/^(?:When|Whenever|At) (.+?), /), known = at && event(at[1]);
+          out.left.push(head); if (known) guide(known.on, lines.slice(i - mo.used + 1, i + 1).join(' ')); continue;
+        }
         if (spell) { modal = mo.m; hasMain = true; continue; }
         const tm = l.match(/^(?:When|Whenever|At) (.+?), choose/);
         const ev = tm && event(tm[1]);
@@ -866,10 +881,11 @@ export function parseCard(name: string, type: string, text: string): Parsed {
     // Triggers
     if ((m = l.match(/^(?:When|Whenever|At) (.+)$/))) {
       const rest = m[1];
-      let done = false;
+      let done = false, heard: Event[] | null = null;
       for (const cm of rest.matchAll(/, /g)) {
         const ev = event(rest.slice(0, cm.index));
         if (!ev) continue;
+        heard = ev.on;
         let eff = rest.slice(cm.index! + 2), cd: Cond | undefined, once = ev.once;
         const om = eff.match(/^(.+?)\.? This ability triggers only once each turn\.?$/); if (om) { eff = om[1]; once = true; }
         const im = eff.match(/^if (.+?), (.+)$/);
@@ -879,7 +895,7 @@ export function parseCard(name: string, type: string, text: string): Parsed {
         out.ab.push({ k: 'trig', on: ev.on, cond: cd, once, text: l, ...b });
         done = true; break;
       }
-      if (!done) out.left.push(l);
+      if (!done) { out.left.push(l); if (heard) guide(heard, l); }
       continue;
     }
 
@@ -898,6 +914,7 @@ export function parseCard(name: string, type: string, text: string): Parsed {
         out.ab.push({ k: 'act', cost: k!, sorcery, once, early: early || undefined, cond: only, mana, from: k!.exileSelfGy || /from your graveyard/.test(eff) && /~/.test(eff) ? 'gy' : k!.discardSelf ? 'hand' : undefined, text: l, ...b });
         continue;
       }
+      if (k) out.ab.push({ k: 'act', cost: k, sorcery, once, cond: only, text: l, targets: [], do: [{ op: 'byhand', text: eff }] });
       out.left.push(l); continue;
     }
 

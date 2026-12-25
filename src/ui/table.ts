@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { autoAnswer, Bot } from '../engine/ai';
-import { Game, GameOver, same, type Agent, type Ask } from '../engine/game';
+import { Game, GameOver, same, type Agent, type Ask, type Step } from '../engine/game';
 import type { Ref, StackItem, State } from '../engine/types';
 import { newGame, openingHand, type Seat } from '../engine/setup';
 import { tokenDef } from '../engine/cards';
@@ -13,7 +13,14 @@ export function setPrefs(p: Partial<Prefs>) { Object.assign(PREFS, p); try { loc
 
 export type Prompt =
   | { t: 'ask'; q: Ask; done: (v: any) => void; picked: Ref[] }
-  | { t: 'window'; when: 'spell' | 'blocks' | 'end'; item?: StackItem; done: () => void };
+  | { t: 'window'; when: 'spell' | 'ability' | Step; item?: StackItem; done: () => void }
+  | { t: 'window'; when: 'hand'; text: string; src: number; item?: undefined; done: () => void };
+
+/** The parts of a card the game can't do, in plain words. With `loose`, only those it won't stop and ask about when the time comes. */
+export function byHand(d: CardDef, loose = false): string {
+  const asks = d.ab.flatMap(a => ('do' in a ? a.do.flatMap(e => (e.op === 'byhand' ? [`${a.k === 'act' || a.k === 'trig' ? a.text : ''} ${e.text}`] : [])) : []));
+  return d.left.filter(l => !loose || !asks.some(t => t.includes(l))).join(' ').replace(/~/g, d.name.split(',')[0]);
+}
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const WAIT: Record<string, number> = { turn: 420, land: 280, cast: 950, resolve: 260, trigger: 380, attack: 750, blocks: 550, damage: 520, activate: 700, countered: 700 };
@@ -77,7 +84,7 @@ export class Table implements Agent {
 
   /* ---------- the engine asking you things ---------- */
   main(): Promise<void> {
-    this.idle = true; this.busy = false; this.attack.clear(); this.bump();
+    this.idle = true; this.busy = false; this.passing = 0; this.attack.clear(); this.bump();
     this.mark();
     return new Promise(res => { this.endTurn = () => { this.idle = false; this.attack.clear(); this.endTurn = null; this.bump(); res(); }; });
   }
@@ -92,19 +99,42 @@ export class Table implements Agent {
     this.blocks.clear(); this.blocker = 0;
     return new Promise(res => { this.prompt = { t: 'ask', q, picked: [], done: v => { this.prompt = null; this.blocks = new Map(); this.bump(); res(v); } }; this.bump(); });
   }
-  private hold(when: 'spell' | 'blocks' | 'end', item?: StackItem): Promise<void> {
+  /** Set when you've passed for the rest of a turn. Holds that turn's number. */
+  private passing = 0;
+  /** Gives you priority. Comes straight back when there's nothing you could do with it. */
+  private async hold(when: 'spell' | 'ability' | Step, item?: StackItem): Promise<void> {
+    if (PREFS.stops === 'never' || this.passing === this.g.s.turn || this.dead || !this.canRespond) return;
     return new Promise(res => { this.prompt = { t: 'window', when, item, done: () => { this.prompt = null; this.bump(); res(); } }; this.bump(); });
   }
-  private canAnswer(f: (d: CardDef) => boolean) { const g = this.g; return g.P(ME).hand.some(h => { const d = g.def(h); return (d.types.includes('instant') || d.kw.includes('flash')) && f(d) && !g.whyNot(ME, h); }); }
-  async respond(_: Game, __: number, item: StackItem) {
-    if (item.by === ME || PREFS.stops === 'never') return;
-    if (this.canAnswer(d => PREFS.stops === 'always' || d.tags.includes('counter'))) await this.hold('spell', item);
+  /** Something you could do right now: an instant or flash card you can pay for, or with every stop on, an ability. */
+  get canRespond(): boolean {
+    const g = this.g, P = g.P(ME);
+    if ([...P.hand, ...P.cmd].some(h => { const d = g.def(h); return (d.types.includes('instant') || d.kw.includes('flash')) && !g.whyNot(ME, h); })) return true;
+    return PREFS.stops === 'always' && g.bf(ME).some(id => g.def(id).ab.some((a, n) => a.k === 'act' && !a.mana && !a.from && !g.whyNotAct(ME, id, n)));
   }
-  async window(g: Game, _: number, when: 'attacks' | 'blocks' | 'end') {
-    if (PREFS.stops === 'never' || when === 'attacks') return;
-    if (when === 'end') { if (PREFS.stops === 'always' && this.canAnswer(() => true)) await this.hold('end'); return; }
-    if (g.fighters().some(f => g.i(f).ctrl === ME && (g.i(f).blk || g.i(f).blocked)) && this.canAnswer(d => PREFS.stops === 'always' || d.tags.includes('trick') || d.tags.includes('removal'))) await this.hold('blocks');
+  async respond(g: Game, _: number, item: StackItem) {
+    if (item.by === ME || item.countered) return;
+    if (item.card) return this.hold('spell', item);
+    // Abilities go by quickly unless they're aimed at you or yours.
+    const atMe = item.tg.flat().some(r => ('p' in r ? r.p === ME : g.s.inst[r.o]?.ctrl === ME));
+    if (atMe || PREFS.stops === 'always') await this.hold('ability', item);
   }
+  async window(g: Game, _: number, when: Step) {
+    const every = PREFS.stops === 'always';
+    if ((when === 'upkeep' || when === 'draw' || when === 'combat') && !every) return;
+    if (when === 'attacks' && !every && !g.attackers().some(a => g.i(a).atk === ME)) return;
+    // Once blocks are set, only stop if one of your creatures is in the fight.
+    if (when === 'blocks' && !every && !g.fighters().some(f => g.i(f).ctrl === ME && (g.i(f).blk || g.i(f).blocked))) return;
+    await this.hold(when);
+  }
+  /** One of your cards did something only you can carry out. Everything stops, with the tools to hand, until you say it's done. */
+  guide(g: Game, _: number, text: string, src: number): Promise<void> {
+    return new Promise(res => { this.prompt = { t: 'window', when: 'hand', text: text.replace(/~/g, g.def(src).name.split(',')[0]), src, done: () => { this.prompt = null; this.bump(); res(); } }; this.bump(); });
+  }
+  /** Lets this go by. */
+  pass() { if (this.prompt?.t === 'window') this.prompt.done(); }
+  /** Lets everything go by until your next turn. You're still asked about blocks. */
+  passTurn() { this.passing = this.g.s.turn; this.pass(); }
 
   /* ---------- you doing things ---------- */
   get myTurn() { return this.g.s.active === ME && this.idle; }
@@ -127,8 +157,8 @@ export class Table implements Agent {
       console.error(e); this.say('That didn’t work. Try it by hand.');
     }
     this.busy = false;
-    // Put back whatever question was open before you acted.
-    if (held && !this.g.s.over) this.prompt = held;
+    // Put back whatever question was open before you acted, unless there's nothing left to do about it.
+    if (held && !this.g.s.over) { if (held.t === 'window' && held.when !== 'hand' && (held.item?.countered || !this.canRespond)) held.done(); else this.prompt = held; }
     for (const id of [...this.attack.keys()]) if (!this.g.s.inst[id] || !this.g.canAttack(id)) this.attack.delete(id);
     if (this.g.s.over) release();
     this.mark(); this.bump();
@@ -137,7 +167,7 @@ export class Table implements Agent {
     const why = this.g.whyNot(ME, id, { free: opt.free, anytime: opt.free });
     if (why) { this.say(why, /mana|land|extra cost/.test(why) && this.free ? id : undefined); return; }
     const d = this.g.def(id);
-    void this.act(async () => { const ok = await this.g.cast(ME, id, { ...opt, anytime: opt.free }); if (ok && d.left.length) this.say(`Do this part by hand: ${d.left.join(' ')}`); });
+    void this.act(async () => { const ok = await this.g.cast(ME, id, { ...opt, anytime: opt.free }); const rest = byHand(d, true); if (ok && rest) this.say(`Yours to do: ${rest}`); });
   }
   use(id: number, n: number, aim?: Ref) { const why = this.g.whyNotAct(ME, id, n); if (why) return this.say(why); void this.act(() => this.g.activate(ME, id, n, aim)); }
   toggleAttack(id: number, at = this.aimAt) {
@@ -217,7 +247,8 @@ export class Table implements Agent {
 
   /* ---------- sandbox: anything goes ---------- */
   hand(fn: (g: Game) => void, note?: string) {
-    if (this.busy) return;
+    // While you're carrying out an ability, the engine is waiting and picks up anything you set off.
+    if (this.busy && !(this.prompt?.t === 'window' && this.prompt.when === 'hand')) return;
     fn(this.g);
     if (note) this.g.log(ME, note);
     // By-hand changes still set off triggers and rules checks when it's your turn.
