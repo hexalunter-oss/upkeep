@@ -5,7 +5,8 @@ import type { Door, Run } from '../src/game/run';
 // Invented cards, served the way the published card files are.
 let size = 0, r: typeof import('../src/game/run');
 const row = (k: number, land = false): Row => [`${land ? 'Place' : 'Card'} ${k}`, land ? '' : '{1}{G}', land ? 0 : 2, land ? 'Land' : k % 3 ? 'Creature — Tester' : ['Sorcery', 'Artifact', 'Enchantment', 'Instant'][(k / 3) % 4], land ? '{T}: Add {G} or {W}.' : k % 3 ? '' : (k / 3) % 4 === 1 ? 'When this artifact enters, draw a card.' : (k / 3) % 4 === 2 ? 'When this enchantment enters, draw a card.' : 'Draw a card.', '2', '2', 'G', k % 4, k * 9, `front/1/2/${String(k).padStart(8, land ? 'a' : '0')}-1234-1234-1234-123456789abc.webp`, ''];
-const files = (): Record<string, unknown> => ({ 'cards/index.json': { at: '', counts: { g: [size, 0], wg: [12, 0] }, basics: [] }, 'cards/g.json': Array.from({ length: size }, (_, k) => row(k)), 'cards/wg.json': Array.from({ length: 12 }, (_, k) => row(k, true)), 'cards/g-fit.json': { why: ['', 'Testers'], of: { Cap: Array.from({ length: 40 }, (_, k) => [`Card ${k * 7 + 1}`, 1]) } } });
+const basics: Row[] = [['Plains', 'W'], ['Island', 'U'], ['Swamp', 'B'], ['Mountain', 'R'], ['Forest', 'G']].map(([n, c], k) => [n, '', 0, `Basic Land — ${n}`, `({T}: Add {${c}}.)`, '', '', '', 0, 0, `front/1/2/${String(k).padStart(8, 'b')}-1234-1234-1234-123456789abc.webp`, '']);
+const files = (): Record<string, unknown> => ({ 'cards/index.json': { at: '', counts: { g: [size, 0], wg: [12, 0] }, basics }, 'cards/g.json': Array.from({ length: size }, (_, k) => row(k)), 'cards/wg.json': Array.from({ length: 12 }, (_, k) => row(k, true)), 'cards/g-fit.json': { why: ['', 'Testers'], of: { Cap: Array.from({ length: 40 }, (_, k) => [`Card ${k * 7 + 1}`, 1]) } } });
 beforeEach(async () => { vi.resetModules(); vi.stubGlobal('location', { protocol: 'https:' }); vi.stubGlobal('fetch', async (u: string) => new Response(JSON.stringify(files()[u] ?? []))); r = await import('../src/game/run'); });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -72,5 +73,23 @@ describe('perfect matches', () => {
   it('are worth more to the deck, so they aren’t the first to be cut', async () => {
     size = 900; const { pool } = await import('../src/game/api'), all = await pool(['G']), by = (n: string) => all.find(d => d.name === n)!; const run = climb(); await r.meet(run.commander);
     expect(r.bond(by('Card 1'), run.commander)).toBeGreaterThan(3); expect(r.bond(by('Card 2'), run.commander)).toBe(0); expect(r.bondWhy(by('Card 1'), run.commander)).toBe('Testers');
+  });
+});
+
+describe('starting decks', () => {
+  const start = async (seed: number) => { const { pool } = await import('../src/game/api'); const commander = { ...climb().commander, ci: ['G'] } as Run['commander']; await pool(['G']); return r.startRun({ colors: ['G'], format: 'standard', byHand: false, commander, seed }); };
+  const spells = (x: Run) => x.deck.filter(d => !r.isLand(d));
+  it('hint at the commander’s plan and leave the rest to find', async () => {
+    size = 900; for (let seed = 1; seed <= 6; seed++) { const run = await start(seed), n = run.deck.filter(d => r.bond(d, run.commander) > 0).length; expect(run.deck.length).toBe(59); expect(n).toBeGreaterThan(0); expect(n).toBeLessThanOrEqual(5); }
+  });
+  it('differ from one climb to the next, and come out the same for the same seed', async () => {
+    size = 900; const [a, b, again] = [await start(1), await start(2), await start(1)], has = new Set(spells(a).map(d => d.name));
+    expect(spells(b).filter(d => has.has(d.name)).length / has.size).toBeLessThan(0.4); expect(spells(again).map(d => d.name)).toEqual(spells(a).map(d => d.name));
+  });
+  it('gain cards that suit the commander as floors are won', async () => {
+    size = 900; let first = 0, last = 0;
+    for (let seed = 1; seed <= 6; seed++) { let run = await start(seed); const n = () => run.deck.filter(d => r.bond(d, run.commander) > 0).length; first += n();
+      for (let floor = 1; floor <= 4; floor++) { run = await r.deal({ ...run, floor }, door); for (const o of run.offers) { const best = [...o.cards].sort((x, y) => r.rate(y, run.commander) - r.rate(x, run.commander))[0]; run = r.take(run, best, r.cutFor(run, best)); } } last += n(); }
+    expect(last).toBeGreaterThan(first * 1.8);
   });
 });

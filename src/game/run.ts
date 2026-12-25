@@ -121,14 +121,27 @@ export async function offerCommanders(cs: Color[], seed: number, not: string[] =
   return out.sort((a, b) => a.left.length - b.left.length);
 }
 
+/** How much of a first deck already suits the commander, and how loosely the rest is put together. */
+const START = { hints: 0.08, half: 0.5, uncommon: 0.3, spread: 6 };
+/**
+ * A first deck to improve on: plain cards with a sound curve, plus a few that hint at what the commander wants.
+ * The rest comes from a random half of what's out there and isn't chosen for the commander, so no two climbs start alike
+ * and most of what makes the deck click is still to be found.
+ */
+function starter(cards: CardDef[], commander: CardDef, basic: Record<string, CardDef>, size: number, r: Rng): Deck {
+  const suits = (d: CardDef) => (bonds.has(commander.name) ? bond(d, commander) > 0 : synergy(d, commander) > 1);
+  const plain = cards.filter(d => ready(d) && (d.rarity === 'common' || (d.rarity === 'uncommon' && r() < START.uncommon)));
+  const hints = new Set(some(r, plain.filter(d => !isLand(d) && suits(d)), Math.round(size * START.hints)));
+  const mixed = plain.filter(d => isLand(d) || hints.has(d) || (!suits(d) && r() < START.half));
+  const enough = [mixed, plain].find(l => l.filter(d => !isLand(d)).length >= size * 1.2) ?? cards.filter(d => ready(d) && d.rarity !== 'mythic');
+  return buildDeck(enough, commander, basic, size, lean(commander), r, START.spread, d => (hints.has(d) ? 50 : 0) - synergy(d, commander));
+}
+
 export async function startRun(o: { colors: Color[]; format: string; byHand: boolean; commander: CardDef; seed: number; onProgress?: (f: number) => void }): Promise<Run> {
   const fmt = FORMATS.find(f => f.id === o.format)!;
   const [cards, basic] = await Promise.all([pool(o.colors, { deep: true, onProgress: o.onProgress }), basics(), meet(o.commander)]);
   const r = rngFrom(o.seed);
-  // The first deck is honest but plain: commons, with a few uncommons.
-  const plain = cards.filter(d => ready(d) && (d.rarity === 'common' || (d.rarity === 'uncommon' && r() < 0.5)));
-  const enough = plain.filter(d => !isLand(d)).length >= fmt.size * 0.65 ? plain : cards.filter(d => ready(d) && d.rarity !== 'mythic');
-  const deck = buildDeck(enough, o.commander, basic, fmt.size, lean(o.commander), r, 2, d => bond(d, o.commander) * 1.5);
+  const deck = starter(cards, o.commander, basic, fmt.size, r);
   const run: Run = {
     v: 1, seed: o.seed, colors: o.colors, format: o.format, byHand: o.byHand, commander: o.commander, deck: deck.cards, side: [], floor: 1, tries: 3, boons: [], stage: 'doors',
     doors: [], door: 0, offers: [], rerolls: 1, goalMet: false, won: false, boonOffer: [], taken: 0, startedAt: Date.now(),
@@ -182,10 +195,10 @@ export async function openDoor(run: Run, k: number, onProgress?: (f: number) => 
     // Computer players only get cards the engine runs completely, so nothing they do needs your help.
     const lead = cmds.filter(ready).map(d => ({ d, v: fit(d, S) + r() * 5 })).sort((a, b) => b.v - a.v)[0]?.d ?? cmds[0];
     if (!lead) throw new Error(`No commander found for ${f.name}. Try the other door.`);
-    const life = Math.round(fmt.life * (0.32 + 0.53 * push + (door.boss ? 0.2 : 0)));
+    const life = Math.round(fmt.life * (0.3 + 0.51 * push + (door.boss ? 0.18 : 0)));
     // Higher up, opponents know what goes with their commander too.
     await meet(lead);
-    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.78 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push), d => bond(d, lead) * push) });
+    seats.push({ name: f.name, human: false, brain: f.brain, skill: Math.min(1, 0.05 + 0.74 * push), life, deck: buildDeck(mine, lead, basic, fmt.size, S, r, Math.max(3.5, 14 - 10 * push), d => bond(d, lead) * push) });
   }
   return seats;
 }

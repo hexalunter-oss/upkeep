@@ -49,6 +49,8 @@ The game keeps the name, photo and account number Google sends, only in the brow
 
 **Commander pairings.** Each commander has a list of the 120 cards that suit it best. The score adds two things: what the commander asks for, read from Scryfall's community Oracle Tags, and what designers put together, learned from 184 official Commander decks. `npm run cards -- --check` hides each deck in turn and scores its commander: the top 25 hold about 9.9 times as many of the deck's real cards as chance would. EDHREC and Archidekt aren't used, because their terms don't allow automated requests.
 
+**Starting decks.** A climb begins with a deck to improve on: plain cards with a sound curve, about 8% of them hinting at what the commander wants, the rest from a random half of the pool. Rewards are where the good matches come from, so the number of cards that suit the commander more than doubles by the top.
+
 **Priority.** On opponents' turns the game stops whenever you hold an instant or flash card you could play: when they cast something, use an ability on you or yours, attack you, after blocks, and as their turn ends. The setting "Stop on their turn" can widen that to every step or turn it off.
 
 **Doing a part by hand.** When the reader knows when an ability happens but not how to do it, the game pays the cost, stops at that moment and shows the words with the usual tools. That makes every commander playable.
